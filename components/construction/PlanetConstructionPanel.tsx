@@ -6,6 +6,7 @@ import { BuildingType, PlacedBuilding, ConstructionOrder } from '@/lib/construct
 import { BUILDINGS as BUILDING_DEFS, buildingOpenTo } from '@/data/buildings';
 import PlanetOverviewTab from './PlanetOverviewTab';
 import PlanetForcesTab from './PlanetForcesTab';
+import WorldSwitcher, { groupWorlds } from './WorldSwitcher';
 import { buildBlockReason } from '@/lib/construction/build-gates';
 import { reserveFleets } from '@/lib/military/reserve';
 import { registry as techRegistry } from '@/lib/tech/engine';
@@ -103,17 +104,10 @@ export function PlanetConstructionPanel({
     const unlockedTech = useUIStore(s => s.techState?.unlockedTechIds);
     const storeFleets = useUIStore(s => s.fleets) as any[];
     const storeSystems = useUIStore(s => s.systems) as any[];
-    const myWorlds = React.useMemo(
-        () => storePlanets.filter(p => p.ownerId === playerFactionId)
-            .sort((a, b) => (a.planetType === 'capital' ? -1 : b.planetType === 'capital' ? 1 : String(a.name).localeCompare(String(b.name)))),
-        [storePlanets, playerFactionId],
+    const worldGroups = React.useMemo(
+        () => groupWorlds(storePlanets.filter(p => p.ownerId === playerFactionId), storeSystems),
+        [storePlanets, storeSystems, playerFactionId],
     );
-    // Other worlds of ours, one step away, without going back through the map.
-    const stepWorld = (delta: number) => {
-        const i = myWorlds.findIndex(p => p.id === planetId);
-        if (i < 0 || myWorlds.length < 2) return;
-        useUIStore.getState().setConstructionPlanet(myWorlds[(i + delta + myWorlds.length) % myWorlds.length].id);
-    };
     const [buildings, setBuildings] = useState<PlacedBuilding[]>([]);
     const [queue, setQueue] = useState<ConstructionOrder[]>([]);
     const [spaceQueue, setSpaceQueue] = useState<any[]>([]);
@@ -432,12 +426,6 @@ export function PlanetConstructionPanel({
                 {/* Header */}
                 <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/80">
                     <div className="flex items-center gap-3">
-                        {myWorlds.length > 1 && (
-                            <div className="flex flex-col gap-0.5">
-                                <button onClick={() => stepWorld(-1)} aria-label="Previous world" title="Previous world" className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">‹</button>
-                                <button onClick={() => stepWorld(1)} aria-label="Next world" title="Next world" className="px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">›</button>
-                            </div>
-                        )}
                         <div>
                             <h2 className="text-lg font-bold text-white tracking-wide flex items-center gap-2 leading-tight">
                                 {planet?.name ?? 'Planetary construction'}
@@ -471,7 +459,7 @@ export function PlanetConstructionPanel({
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                         <button
-                            onClick={() => useUIStore.getState().setSurfacePlanet(planetId)}
+                            onClick={() => { useUIStore.getState().setSurfacePlanet(planetId); onClose(); }}
                             title="See this world's districts and place buildings by hand"
                             className="px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/15 hover:bg-emerald-600/30 text-xs font-semibold text-emerald-300"
                         >
@@ -486,6 +474,8 @@ export function PlanetConstructionPanel({
                         </button>
                     </div>
                 </div>
+
+                <WorldSwitcher groups={worldGroups} planetId={planetId} onPick={id => useUIStore.getState().setConstructionPlanet(id)} />
 
                 {/* Tabs — short names on one line; it scrolls sideways when narrow */}
                 <div className="shrink-0 flex gap-1 px-4 pt-2 border-b border-slate-800 bg-slate-900/50 overflow-x-auto whitespace-nowrap">

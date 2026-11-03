@@ -59,7 +59,7 @@ export default function GoalCard() {
     const briefOpen = useUIStore(s => s.briefOpen);
     // The selected-system panel and the build panel both occupy the left edge
     // the card sits on; while either is open it IS where the goal gets done.
-    const systemPanelOpen = useUIStore(s => !!(s.selectedSystemId || s.systemViewId || s.constructionPlanetId));
+    const systemPanelOpen = useUIStore(s => !!(s.selectedSystemId || s.systemViewId || s.constructionPlanetId || s.surfacePlanetId));
     const showEverything = useUIStore(s => s.uiPrefs?.showEverything ?? true);
     const nowSeconds = useLiveSimNow(!!current?.waiting);
     const [collapsed, setCollapsed] = React.useState(false);

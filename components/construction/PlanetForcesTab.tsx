@@ -9,6 +9,7 @@
 import React, { useMemo, useState } from 'react';
 import { Anchor, Minus, Plus, Shield, Swords } from 'lucide-react';
 import { useUIStore } from '@/lib/store/ui-store';
+import { isCivilianFleet } from '@/lib/combat/civilian-ships';
 import { dispatchOrder } from '@/lib/multiplayer/order-client';
 import { reserveFleets, shipCapacity, shipsHeld, troopCapacity, troopsHeld } from '@/lib/military/reserve';
 
@@ -54,7 +55,8 @@ export default function PlanetForcesTab({ planet, onOpenBuild, onClose }: { plan
 
     const orbit = (fleets ?? []).filter(f => f.factionId === playerFactionId && f.currentSystemId === planet.systemId);
     const reserve = reserveFleets(orbit, planet, playerFactionId)[0];
-    const taskForces = orbit.filter(f => f.id !== reserve?.id);
+    const taskForces = orbit.filter(f => f.id !== reserve?.id && !isCivilianFleet(f));
+    const civilians = orbit.filter(f => isCivilianFleet(f));
     const ground = (armies ?? []).filter(a => a.factionId === playerFactionId && a.currentPlanetId === planet.id && !a.transportFleetId);
     const garrison = planet.garrison;
     const canCarry = orbit.filter(f => !f.destinationSystemId);
@@ -202,7 +204,7 @@ export default function PlanetForcesTab({ planet, onOpenBuild, onClose }: { plan
                                             {others.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
                                         </select>
                                     )}
-                                    {parked && shipRoom > 0 && (
+                                    {parked && shipRoom > 0 && total(f.composition) > 0 && (
                                         <button onClick={() => standDown(f)} title="Back into this world's reserve" className="px-2 py-1 rounded border border-slate-600 text-[10px] font-bold text-slate-300 hover:bg-slate-700/50">STAND DOWN</button>
                                     )}
                                     <button onClick={() => command(f.id)} title="Select this fleet on the map to give it orders"
@@ -228,6 +230,24 @@ export default function PlanetForcesTab({ planet, onOpenBuild, onClose }: { plan
                             </div>
                         );
                     })}
+                </section>
+            )}
+
+            {civilians.length > 0 && (
+                <section className="space-y-1.5">
+                    <h3 className="text-[10px] font-bold tracking-widest uppercase text-slate-500">Civilian ships here</h3>
+                    {civilians.map(f => (
+                        <div key={f.id} className="flex items-center gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800">
+                            <div className="min-w-0 flex-1">
+                                <div className="text-xs font-semibold text-slate-200 truncate">{f.name}</div>
+                                <div className="text-[10px] text-slate-500 truncate">{listUnits(f.composition)}{f.destinationSystemId ? ' · leaving' : ''}</div>
+                            </div>
+                            <button onClick={() => command(f.id)} title="Select this ship on the map to give it orders"
+                                className="px-2 py-1 rounded border border-indigo-500/40 text-[10px] font-bold text-indigo-300 hover:bg-indigo-500/20">
+                                COMMAND
+                            </button>
+                        </div>
+                    ))}
                 </section>
             )}
 
