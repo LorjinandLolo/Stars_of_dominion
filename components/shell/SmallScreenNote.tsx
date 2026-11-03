@@ -3,10 +3,10 @@
 // components/shell/SmallScreenNote.tsx
 // Stars of Dominion — "best on a larger screen" (casual-play spec Item 8).
 //
-// The five-minute path works on a phone: the brief, the goal card, messages,
-// the lobby and the public gazette. The galaxy map and the depth panels are
-// built for a wide screen and stay that way. This strip says so, once, under
-// the top bar, and only below the `md` breakpoint. Dismissed per browser.
+// The brief, the goal card, messages, the lobby, the gazette and the galaxy map
+// all work on a phone. Some depth panels are built for a wide screen. This
+// strip says so, once, under the top bar, and only below the `md` breakpoint.
+// Dismissed per browser.
 
 import React from 'react';
 import { MonitorSmartphone, X } from 'lucide-react';
@@ -37,8 +37,8 @@ export default function SmallScreenNote() {
         >
             <MonitorSmartphone size={16} className="text-sky-400 shrink-0" />
             <p className="flex-1 text-[11px] leading-snug">
-                The map and the detailed panels are best on a larger screen. Your brief, your goal and
-                your messages work here.
+                Drag and pinch the map, tap a system to open it. Some detailed panels are easier on a
+                larger screen.
             </p>
             <button
                 onClick={dismiss}

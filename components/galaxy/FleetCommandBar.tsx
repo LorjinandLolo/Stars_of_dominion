@@ -41,6 +41,7 @@ function FleetCommandBar() {
     const setFocusTarget = useUIStore(s => s.setFocusTarget);
 
     const [collapsed, setCollapsed] = React.useState(false);
+    React.useEffect(() => { if (window.matchMedia('(max-width: 768px)').matches) setCollapsed(true); }, []);
     const activeCombats = useUIStore(s => s.activeCombats);
 
     // The countdown baseline; the 1 Hz clock itself lives in <TransitEta>.
@@ -82,13 +83,16 @@ function FleetCommandBar() {
 
     const handleSelect = (fleet: any, zoom = 1.5) => {
         setSelectedFleetId(fleet.id);
+        // A phone needs the map back to pick where it goes: no list, no sheet.
+        const phone = window.matchMedia('(max-width: 768px)').matches;
+        if (phone) setCollapsed(true);
         // Clear any planet selection — the bottom dock shows the planet garrison
         // when one is selected, hiding the fleet's own battle card.
         setSelectedPlanet(null);
         const sysId = fleetSystemId(fleet);
         const sys = systems.find((s: any) => s.id === sysId);
         if (sys) {
-            setSelectedSystem(sys.id);
+            setSelectedSystem(phone ? null : sys.id);
             setFocusTarget({ x: sys.q, y: sys.r, zoom });
         }
     };
@@ -141,8 +145,7 @@ function FleetCommandBar() {
         });
     };
 
-    const handleMergeDrop = async (targetFleet: any) => {
-        const srcId = draggingId;
+    const handleMergeDrop = async (targetFleet: any, srcId = draggingId) => {
         setDraggingId(null);
         setDropTargetId(null);
         if (!canMergeInto(srcId, targetFleet)) return;
@@ -168,10 +171,9 @@ function FleetCommandBar() {
     const selectedFleetCanMove = !selectedFleet || isFleetOperational(selectedFleet);
 
     return (
-        // Wide screens only (casual-play Item 8): at phone width this bar and
-        // the goal card want the same corner, and moving fleets around the map
-        // is a larger-screen job anyway.
-        <div id="fleet-command-bar" className="hidden md:block absolute right-3 bottom-16 z-30 w-64 pointer-events-auto">
+        // At phone width this bar and the goal card want the same corner, so it
+        // sits under the top of the map instead, collapsed until asked for.
+        <div id="fleet-command-bar" className="absolute right-2 top-16 md:top-auto md:right-3 md:bottom-16 z-30 w-64 max-w-[calc(100%-1rem)] pointer-events-auto">
             <div className="rounded-xl border border-indigo-700/40 bg-slate-950/90 backdrop-blur-md shadow-2xl overflow-hidden">
                 {/* Header */}
                 <button
@@ -265,6 +267,16 @@ function FleetCommandBar() {
                                                         title={inRefit(fleet.id) ? 'Refit in progress: ships are with the yard' : 'Split this fleet — detach ships into a new fleet'}
                                                     >
                                                         <Scissors size={11} />
+                                                    </button>
+                                                )}
+                                                {/* Touch has no drag and drop: merge the selected fleet into this one. */}
+                                                {!isSelected && canMergeInto(selectedFleetId, fleet) && (
+                                                    <button
+                                                        onClick={(e) => { e.stopPropagation(); handleMergeDrop(fleet, selectedFleetId); }}
+                                                        className="md:hidden min-h-[32px] min-w-[32px] flex items-center justify-center text-emerald-300"
+                                                        title="Merge the selected fleet into this one"
+                                                    >
+                                                        <GitMerge size={13} />
                                                     </button>
                                                 )}
                                                 {isSelected && (
@@ -400,11 +412,11 @@ function FleetCommandBar() {
                             </p>
                         ) : selectedFleetId ? (
                             <p className="px-3 py-2 text-[9px] text-indigo-300/70 bg-indigo-950/40 leading-relaxed">
-                                Fleet selected — <span className="font-bold text-indigo-300">right-click any system</span> to
-                                move there instantly, or click one and use JUMP TO SYSTEM.
+                                Fleet selected — <span className="font-bold text-indigo-300"><span className="md:hidden">tap</span><span className="hidden md:inline">right-click</span> any system</span> to
+                                move there<span className="hidden md:inline"> instantly, or click one and use JUMP TO SYSTEM</span>.
                             </p>
                         ) : myFleets.length > 1 ? (
-                            <p className="px-3 py-2 text-[9px] text-slate-500 bg-slate-900/40 leading-relaxed">
+                            <p className="hidden md:block px-3 py-2 text-[9px] text-slate-500 bg-slate-900/40 leading-relaxed">
                                 Tip: <span className="text-slate-400 font-bold">drag one fleet onto another</span> (same
                                 system) to merge them into a single force.
                             </p>

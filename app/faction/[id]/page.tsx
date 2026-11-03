@@ -2,7 +2,8 @@ import { getFaction, getFactionArmies, getPlanets } from '@/app/actions/state';
 import { claimHomePlanetAction, recruitArmyAction } from '@/app/actions/factions';
 import Link from 'next/link';
 
-export default async function FactionDetail({ params }: { params: { id: string } }) {
+export default async function FactionDetail(props: { params: Promise<{ id: string }> }) {
+    const params = await props.params;
     const faction: any = await getFaction(params.id);
     const armies = await getFactionArmies(params.id);
     const planets = await getPlanets(); // For claiming home planet demo

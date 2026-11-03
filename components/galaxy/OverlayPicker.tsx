@@ -128,7 +128,9 @@ function OverlayPicker({ result }: OverlayPickerProps) {
             setActiveOverlay(stored);
         }
         // 'none' or garbage (an old 'deepSpace') → leave the store's null.
-        if (readStorage(BAR_KEY) === 'collapsed') setBarOpen(false);
+        // Unfolded, the legend takes the top third of a phone.
+        const bar = readStorage(BAR_KEY);
+        if (bar === 'collapsed' || (!bar && window.matchMedia('(max-width: 768px)').matches)) setBarOpen(false);
     }, [setActiveOverlay]);
 
     const toggleBar = useCallback(() => {

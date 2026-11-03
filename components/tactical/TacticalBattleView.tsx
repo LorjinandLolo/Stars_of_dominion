@@ -74,6 +74,10 @@ const TAU = Math.PI * 2;
 const ARRIVAL_WARP_SECONDS = 4;   // mirrors ARRIVAL_DELAY in lib/tactical/sim.ts
 const BEAM_FADE_SECONDS = 0.12;   // mirrors beam expiry in lib/tactical/sim.ts
 const DRAG_THRESHOLD_PX = 5;
+/** A finger wobbles: under this many px of travel it is still a tap. */
+const TAP_SLOP_PX = 10;
+/** A tap this close to a ship counts as on it. Hulls are smaller than fingertips. */
+const TAP_REACH_PX = 16;
 const MAX_SELECTED_ROWS = 6;
 const SQUADRON_GRAB_RADIUS = 12;  // world units for squadron click-select
 
@@ -314,6 +318,10 @@ export default function TacticalBattleView({
             setArmedFormationState(null);
         }
     }, []);
+
+    // Phone: the roster and the reserves share the screen with the field, so
+    // each opens only on request.
+    const [phonePanel, setPhonePanel] = React.useState<'craft' | 'reserves' | null>(null);
 
     const [confirmingWithdraw, setConfirmingWithdraw] = React.useState(false);
     React.useEffect(() => {
@@ -959,6 +967,91 @@ export default function TacticalBattleView({
             }
         };
 
+        // ── Touch ──
+        // One finger pans, two pinch, and a tap goes down the same path as a
+        // click. There is no right button, so a tap on open space with a
+        // selection in hand is the move order.
+        let touch: { startX: number; startY: number; x: number; y: number; dist: number; moved: boolean } | null = null;
+
+        const readTouches = (touches: TouchList) => {
+            const a = touches[0];
+            const b = touches[1];
+            if (!b) return { x: a.clientX, y: a.clientY, dist: 0 };
+            return {
+                x: (a.clientX + b.clientX) / 2,
+                y: (a.clientY + b.clientY) / 2,
+                dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+            };
+        };
+
+        /** Would a click here land on something, rather than open space? */
+        const hitsSomething = (st: BattleState, clientX: number, clientY: number) => {
+            const p = toLocal(clientX, clientY);
+            const w = screenToWorld(p.x, p.y);
+            collectMarkers(st);
+            return squadronArrows.some(a => Math.hypot(a.x - p.x, a.y - p.y) <= 16)
+                || !!markerAt(p.x, p.y)
+                || !!shipAt(st, w.x, w.y, sh => sh.status === 'active' || (sh.side === 'enemy' && sh.status === 'retreating'))
+                || !!squadronAt(st, w.x, w.y);
+        };
+
+        const onTap = (clientX: number, clientY: number) => {
+            const st = stateRef.current;
+            if (!st || st.outcome) return;
+            const placing = !!placingRef.current;
+            const reach = TAP_REACH_PX;
+            const spot = placing ? null : [[0, 0], [reach, 0], [-reach, 0], [0, reach], [0, -reach]]
+                .find(([dx, dy]) => hitsSomething(st, clientX + dx, clientY + dy));
+            const hasSelection = selectionRef.current.length > 0 || squadronSelectionRef.current.length > 0;
+            const button = !spot && !placing && hasSelection ? 2 : 0;
+            const x = clientX + (spot?.[0] ?? 0);
+            const y = clientY + (spot?.[1] ?? 0);
+            const p = toLocal(x, y);
+            const w = screenToWorld(p.x, p.y);
+            dragRef.current = {
+                button, startX: p.x, startY: p.y, startWX: w.x, startWY: w.y,
+                curX: p.x, curY: p.y, moved: false, shift: false,
+            };
+            onMouseUp({ button, clientX: x, clientY: y } as MouseEvent);
+        };
+
+        const onTouchStart = (e: TouchEvent) => {
+            e.preventDefault();
+            const t = readTouches(e.touches);
+            touch = { startX: t.x, startY: t.y, ...t, moved: e.touches.length > 1 };
+        };
+
+        const onTouchMove = (e: TouchEvent) => {
+            e.preventDefault();
+            if (!touch) return;
+            const t = readTouches(e.touches);
+            if (!touch.moved && Math.hypot(t.x - touch.startX, t.y - touch.startY) < TAP_SLOP_PX) return;
+            touch.moved = true;
+            panBy(touch.x - t.x, touch.y - t.y);
+            if (t.dist > 0 && touch.dist > 0) {
+                const p = toLocal(t.x, t.y);
+                zoomAt(t.dist / touch.dist, p.x, p.y);
+            }
+            touch.x = t.x;
+            touch.y = t.y;
+            touch.dist = t.dist;
+        };
+
+        const onTouchEnd = (e: TouchEvent) => {
+            e.preventDefault();
+            if (!touch) return;
+            if (e.touches.length > 0) {
+                // One finger of a pinch lifted: carry on from the one still down.
+                const t = readTouches(e.touches);
+                touch = { ...touch, x: t.x, y: t.y, dist: t.dist };
+                return;
+            }
+            const tapped = !touch.moved;
+            const { startX, startY } = touch;
+            touch = null;
+            if (tapped && e.type === 'touchend') onTap(startX, startY);
+        };
+
         const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
         const onKeyDown = (e: KeyboardEvent) => {
@@ -1006,6 +1099,10 @@ export default function TacticalBattleView({
         canvas.addEventListener('wheel', onWheel, { passive: false });
         canvas.addEventListener('mousemove', onPointerMove);
         canvas.addEventListener('mouseleave', onPointerLeave);
+        canvas.addEventListener('touchstart', onTouchStart, { passive: false });
+        canvas.addEventListener('touchmove', onTouchMove, { passive: false });
+        canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+        canvas.addEventListener('touchcancel', onTouchEnd, { passive: false });
         window.addEventListener('mousemove', onMouseMove);
         window.addEventListener('mouseup', onMouseUp);
         window.addEventListener('keydown', onKeyDown);
@@ -1940,6 +2037,10 @@ export default function TacticalBattleView({
             canvas.removeEventListener('wheel', onWheel);
             canvas.removeEventListener('mousemove', onPointerMove);
             canvas.removeEventListener('mouseleave', onPointerLeave);
+            canvas.removeEventListener('touchstart', onTouchStart);
+            canvas.removeEventListener('touchmove', onTouchMove);
+            canvas.removeEventListener('touchend', onTouchEnd);
+            canvas.removeEventListener('touchcancel', onTouchEnd);
             window.removeEventListener('mousemove', onMouseMove);
             window.removeEventListener('mouseup', onMouseUp);
             window.removeEventListener('keydown', onKeyDown);
@@ -1991,22 +2092,22 @@ export default function TacticalBattleView({
 
     return (
         <div ref={wrapperRef} className="fixed inset-0 z-50 bg-slate-950 overflow-hidden select-none">
-            <canvas ref={canvasRef} className="absolute inset-0 cursor-crosshair" />
+            <canvas ref={canvasRef} className="absolute inset-0 cursor-crosshair touch-none" />
 
             {/* ── Top bar ── */}
-            <div className="absolute top-0 inset-x-0 flex items-center justify-between gap-4 px-4 py-2 bg-slate-950/85 backdrop-blur-md border-b border-indigo-700/30 pointer-events-none">
+            <div className="absolute top-0 inset-x-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 md:px-4 py-2 bg-slate-950/85 backdrop-blur-md border-b border-indigo-700/30 pointer-events-none">
                 <div className="flex items-baseline gap-3 min-w-0">
                     <span className="text-[11px] font-display font-bold tracking-widest text-indigo-300 uppercase truncate">
                         {title}
                     </span>
-                    <span className="text-[9px] tracking-widest text-slate-500 uppercase truncate">
+                    <span className="max-md:hidden text-[9px] tracking-widest text-slate-500 uppercase truncate">
                         vs {enemyName}
                     </span>
                 </div>
-                <div className="flex items-center gap-3 pointer-events-auto">
+                <div className="flex flex-wrap items-center gap-2 md:gap-3 pointer-events-auto">
                     {state.player.commandAbilities.length > 0 && (
-                        <div className="flex items-center gap-1.5 mr-1">
-                            <span className="text-[8px] font-bold tracking-widest text-amber-300/70 uppercase">
+                        <div className="flex flex-wrap items-center gap-1.5 mr-1">
+                            <span className="max-md:hidden text-[8px] font-bold tracking-widest text-amber-300/70 uppercase">
                                 Admiral on deck
                             </span>
                             {state.player.commandAbilities.map(a => {
@@ -2039,7 +2140,7 @@ export default function TacticalBattleView({
                                 key={v}
                                 onClick={() => setSpeed(v)}
                                 title={v === 0 ? 'Pause' : `${v}× speed`}
-                                className={`px-2 py-1.5 transition-colors ${
+                                className={`px-3 py-2.5 md:px-2 md:py-1.5 transition-colors ${
                                     speed === v
                                         ? 'bg-indigo-600/40 text-indigo-200'
                                         : 'text-slate-500 hover:text-slate-300'
@@ -2061,7 +2162,7 @@ export default function TacticalBattleView({
                             forceHud();
                         }}
                         disabled={state.player.withdrawing || !!outcome}
-                        className={`flex items-center gap-1.5 px-2 py-1 rounded border text-[9px] font-bold tracking-widest uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                        className={`flex items-center gap-1.5 px-2 py-2 md:py-1 rounded border text-[9px] font-bold tracking-widest uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                             confirmingWithdraw
                                 ? 'bg-red-600/40 border-red-400/60 text-red-200 animate-pulse'
                                 : 'bg-red-950/40 border-red-700/40 text-red-300 hover:bg-red-900/40'
@@ -2074,24 +2175,91 @@ export default function TacticalBattleView({
                         <button
                             onClick={onAbort}
                             title="Close battle (abort before resolution)"
-                            className="p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/60"
+                            className="p-2 md:p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-slate-800/60"
                         >
                             <X size={14} />
                         </button>
                     )}
                 </div>
+
+                {/* Touch: what the keyboard and the box-drag do with a mouse */}
+                {!outcome && (
+                    <div className="hidden max-md:block [@media(pointer:coarse)]:block w-full pointer-events-auto">
+                        <div className="flex gap-1">
+                            {[
+                                {
+                                    label: 'All ships',
+                                    on: false,
+                                    disabled: false,
+                                    run: () => {
+                                        setSelection(state.ships.filter(sh => sh.side === 'player' && sh.status === 'active').map(sh => sh.id));
+                                        setSquadronSelection([]);
+                                    },
+                                },
+                                {
+                                    label: placing ? 'Cancel' : 'Clear',
+                                    on: false,
+                                    disabled: !placing && !selectedIds.length && !selectedSquadronIds.length,
+                                    run: () => {
+                                        setPlacing(null);
+                                        setSelection([]);
+                                        setSquadronSelection([]);
+                                    },
+                                },
+                                {
+                                    label: 'Retreat',
+                                    on: false,
+                                    disabled: !selectedIds.length,
+                                    run: () => { orderRetreat(state, selectedIds); forceHud(); },
+                                },
+                                ...(state.squadrons.some(q => q.side === 'player' && q.craft > 0) ? [{
+                                    label: 'Craft',
+                                    on: phonePanel === 'craft',
+                                    disabled: false,
+                                    run: () => setPhonePanel(phonePanel === 'craft' ? null : 'craft'),
+                                }] : []),
+                                {
+                                    label: 'Reserves',
+                                    on: phonePanel === 'reserves',
+                                    disabled: false,
+                                    run: () => setPhonePanel(phonePanel === 'reserves' ? null : 'reserves'),
+                                },
+                            ].map(b => (
+                                <button
+                                    key={b.label}
+                                    onClick={b.run}
+                                    disabled={b.disabled}
+                                    className={`flex-1 min-h-[36px] rounded border text-[9px] font-bold tracking-wider uppercase disabled:opacity-40 ${
+                                        b.on ? 'bg-indigo-600/40 border-indigo-400/60 text-indigo-100' : 'bg-slate-900/70 border-slate-700/70 text-slate-300'
+                                    }`}
+                                >
+                                    {b.label}
+                                </button>
+                            ))}
+                        </div>
+                        <p className="mt-1 text-[10px] text-slate-400 leading-snug">
+                            {placing
+                                ? 'Tap the field to bring it in.'
+                                : selectedIds.length
+                                    ? 'Tap open space to move, an enemy to target.'
+                                    : selectedSquadronIds.length
+                                        ? 'Tap open space to patrol, an enemy to strike.'
+                                        : 'Tap a ship to select it. Drag to look around, pinch to zoom.'}
+                        </p>
+                    </div>
+                )}
             </div>
 
             {/* Controls hint */}
             {!outcome && (
-                <div className="absolute top-11 left-4 text-[8px] tracking-widest text-slate-600 uppercase pointer-events-none">
+                <div className="max-md:hidden [@media(pointer:coarse)]:hidden absolute top-11 left-4 text-[8px] tracking-widest text-slate-600 uppercase pointer-events-none">
                     LMB select ship/squadron · drag box-select (no ships in the box = squadrons) · LMB enemy = target / squadron strike · LMB hardpoint icon = target that subsystem or gun · RMB move or patrol · RMB-drag + facing · formation: arm, then RMB · reinforce: pick a reserve, LMB the field (Shift: several) · R retreat · ESC deselect · wheel zoom · MMB-drag / WASD / screen edge pan · F focus · Home zoom out
                 </div>
             )}
 
             {/* ── Top-right: subsystem targeting card ── */}
             {calledTarget && !outcome && (
-                <div className="absolute top-11 right-3 w-60 rounded border border-rose-700/40 bg-slate-950/85 backdrop-blur-sm p-2 space-y-1.5 pointer-events-auto">
+                <div className="absolute top-11 right-3 w-60 max-md:top-44 max-md:left-2 max-md:right-2 max-md:w-auto max-md:max-h-[30%] max-md:overflow-y-auto rounded border border-rose-700/40 bg-slate-950/85 backdrop-blur-sm p-2 space-y-1.5 pointer-events-auto">
                     <div className="flex items-center justify-between">
                         <span className="text-[9px] font-display font-bold tracking-widest text-rose-300 uppercase">
                             Target — {SHIP_CLASSES[calledTarget.ship.classId].name}
@@ -2146,7 +2314,7 @@ export default function TacticalBattleView({
 
             {/* ── Bottom-left: selected ships ── */}
             {selectedShips.length > 0 && !outcome && (
-                <div className="absolute left-3 bottom-3 w-72 space-y-1 pointer-events-auto">
+                <div className="absolute left-3 bottom-3 w-72 max-md:left-2 max-md:right-2 max-md:bottom-2 max-md:w-auto max-md:max-h-[34%] max-md:overflow-y-auto space-y-1 pointer-events-auto">
                     {selectedShips.length >= 2 && (
                         <div className="flex gap-1 px-1 pb-0.5">
                             {FORMATIONS.map(f => (
@@ -2154,7 +2322,7 @@ export default function TacticalBattleView({
                                     key={f}
                                     onClick={() => setArmedFormation(armedFormation === f ? null : f)}
                                     title={`Arm ${f} formation — next right-click issues the formation move`}
-                                    className={`flex-1 py-1 rounded border text-[8px] font-bold tracking-widest uppercase transition-colors ${
+                                    className={`flex-1 py-2 md:py-1 rounded border text-[8px] font-bold tracking-widest uppercase transition-colors ${
                                         armedFormation === f
                                             ? 'bg-emerald-600/40 border-emerald-400/60 text-emerald-200'
                                             : 'bg-slate-950/85 border-slate-700/60 text-slate-400 hover:text-slate-200 hover:border-indigo-600/40'
@@ -2218,7 +2386,7 @@ export default function TacticalBattleView({
                                         forceHud();
                                     }}
                                     disabled={!canUse}
-                                    className="mt-1.5 w-full flex items-center justify-between px-1.5 py-1 rounded bg-indigo-900/30 border border-indigo-600/30 text-[9px] font-bold tracking-wider text-indigo-200 hover:bg-indigo-800/40 disabled:opacity-40 disabled:cursor-not-allowed"
+                                    className="mt-1.5 w-full flex items-center justify-between px-1.5 py-2 md:py-1 rounded bg-indigo-900/30 border border-indigo-600/30 text-[9px] font-bold tracking-wider text-indigo-200 hover:bg-indigo-800/40 disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                     <span className="flex items-center gap-1">
                                         <Zap size={9} />
@@ -2241,7 +2409,7 @@ export default function TacticalBattleView({
 
             {/* ── Left: strike craft roster, so no squadron gets lost ── */}
             {playerSquadrons.length > 0 && !outcome && (
-                <div className="absolute left-3 top-20 w-52 rounded border border-indigo-700/30 bg-slate-950/80 backdrop-blur-sm p-1.5 space-y-1 pointer-events-auto">
+                <div className={`absolute left-3 top-20 w-52 max-md:top-44 max-md:left-2 max-md:right-2 max-md:w-auto max-md:max-h-[30%] max-md:overflow-y-auto rounded border border-indigo-700/30 bg-slate-950/80 backdrop-blur-sm p-1.5 space-y-1 pointer-events-auto ${phonePanel === 'craft' ? '' : 'max-md:hidden'}`}>
                     <div className="flex items-center justify-between px-0.5">
                         <span className="text-[9px] font-display font-bold tracking-widest text-indigo-300 uppercase">
                             Strike craft
@@ -2273,7 +2441,7 @@ export default function TacticalBattleView({
                                         setSelection([]);
                                     }}
                                     onDoubleClick={() => focusSquadron(sq)}
-                                    className="flex-1 flex items-center gap-1.5 text-left"
+                                    className="flex-1 min-h-[32px] md:min-h-0 flex items-center gap-1.5 text-left"
                                     title="Click to select (shift adds), double-click to find"
                                 >
                                     <span className="text-[9px] font-bold tracking-wider text-slate-200 uppercase w-16">{sq.type}</span>
@@ -2298,7 +2466,7 @@ export default function TacticalBattleView({
 
             {/* ── Bottom-left: selected squadrons (mutually exclusive with ships) ── */}
             {selectedSquadrons.length > 0 && !outcome && (
-                <div className="absolute left-3 bottom-3 w-72 space-y-1 pointer-events-auto">
+                <div className="absolute left-3 bottom-3 w-72 max-md:left-2 max-md:right-2 max-md:bottom-2 max-md:w-auto max-md:max-h-[34%] max-md:overflow-y-auto space-y-1 pointer-events-auto">
                     <div className="px-1 text-[9px] font-display font-bold tracking-widest text-indigo-300 uppercase">
                         Squadrons — {selectedSquadrons.length} selected
                     </div>
@@ -2323,7 +2491,7 @@ export default function TacticalBattleView({
                                             setSquadronOrder(state, [sq.id], 'defend', sq.carrierId);
                                             forceHud();
                                         }}
-                                        className="flex-1 py-1 rounded bg-indigo-900/30 border border-indigo-600/30 text-[8px] font-bold tracking-widest text-indigo-200 uppercase hover:bg-indigo-800/40 transition-colors"
+                                        className="flex-1 py-2 md:py-1 rounded bg-indigo-900/30 border border-indigo-600/30 text-[8px] font-bold tracking-widest text-indigo-200 uppercase hover:bg-indigo-800/40 transition-colors"
                                     >
                                         Defend
                                     </button>
@@ -2332,7 +2500,7 @@ export default function TacticalBattleView({
                                             setSquadronOrder(state, [sq.id], 'return');
                                             forceHud();
                                         }}
-                                        className="flex-1 py-1 rounded bg-slate-900/60 border border-slate-700/60 text-[8px] font-bold tracking-widest text-slate-300 uppercase hover:bg-slate-800/60 transition-colors"
+                                        className="flex-1 py-2 md:py-1 rounded bg-slate-900/60 border border-slate-700/60 text-[8px] font-bold tracking-widest text-slate-300 uppercase hover:bg-slate-800/60 transition-colors"
                                     >
                                         Return
                                     </button>
@@ -2345,7 +2513,7 @@ export default function TacticalBattleView({
 
             {/* ── Bottom-right: reinforcements ── */}
             {!outcome && (
-                <div className="absolute right-3 bottom-3 w-64 rounded border border-indigo-700/30 bg-slate-950/85 backdrop-blur-sm p-2 space-y-1.5 pointer-events-auto">
+                <div className={`absolute right-3 bottom-3 w-64 max-md:top-44 max-md:bottom-auto max-md:left-2 max-md:right-2 max-md:w-auto max-md:max-h-[40%] max-md:overflow-y-auto rounded border border-indigo-700/30 bg-slate-950/85 backdrop-blur-sm p-2 space-y-1.5 pointer-events-auto ${phonePanel === 'reserves' ? '' : 'max-md:hidden'}`}>
                     <div className="flex items-center justify-between">
                         <span className="text-[9px] font-display font-bold tracking-widest text-indigo-300 uppercase">
                             Reinforcements
@@ -2357,8 +2525,8 @@ export default function TacticalBattleView({
                     {state.player.reserves.length > 0 && (
                         <p className={`text-[8px] leading-snug ${placing ? 'text-emerald-300' : 'text-slate-500'}`}>
                             {placing
-                                ? 'Click the field to bring it in · Shift: place several · RMB / Esc: cancel'
-                                : 'Click a ship, then the field · double-click: arrive at your edge'}
+                                ? <><span className="md:hidden">Tap the field to bring it in.</span><span className="max-md:hidden">Click the field to bring it in · Shift: place several · RMB / Esc: cancel</span></>
+                                : <><span className="md:hidden">Pick a ship, then tap the field.</span><span className="max-md:hidden">Click a ship, then the field · double-click: arrive at your edge</span></>}
                         </p>
                     )}
                     {state.player.reserves.length === 0 ? (
@@ -2373,14 +2541,17 @@ export default function TacticalBattleView({
                             return (
                                 <button
                                     key={`${entry.classId}:${entry.sourceKey}`}
-                                    onClick={() => setPlacing(armed ? null : { classId: entry.classId, sourceKey: entry.sourceKey })}
+                                    onClick={() => {
+                                        setPlacing(armed ? null : { classId: entry.classId, sourceKey: entry.sourceKey });
+                                        setPhonePanel(null); // the field is what comes next
+                                    }}
                                     onDoubleClick={() => {
                                         deployReinforcement(state, 'player', entry.classId, entry.sourceKey);
                                         setPlacing(null);
                                         forceHud();
                                     }}
                                     disabled={blocked}
-                                    className={`w-full flex items-center justify-between px-1.5 py-1 rounded border text-[9px] font-bold tracking-wider text-slate-200 hover:bg-indigo-900/40 hover:border-indigo-600/40 disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    className={`w-full flex items-center justify-between px-1.5 py-2 md:py-1 rounded border text-[9px] font-bold tracking-wider text-slate-200 hover:bg-indigo-900/40 hover:border-indigo-600/40 disabled:opacity-40 disabled:cursor-not-allowed ${
                                         armed ? 'bg-emerald-900/40 border-emerald-500/60' : 'bg-slate-900/60 border-slate-700/60'
                                     }`}
                                 >
@@ -2398,7 +2569,7 @@ export default function TacticalBattleView({
 
             {/* ── Bottom-center: battle log ── */}
             {!outcome && events.length > 0 && (
-                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 w-[26rem] max-w-[38vw] text-center space-y-0.5 pointer-events-none">
+                <div className="max-md:hidden absolute bottom-3 left-1/2 -translate-x-1/2 w-[26rem] max-w-[38vw] text-center space-y-0.5 pointer-events-none">
                     {events.map((ev, i) => (
                         <p
                             key={`${i}-${ev}`}
@@ -2415,7 +2586,7 @@ export default function TacticalBattleView({
             {/* ── Outcome overlay ── */}
             {outcome && result && (
                 <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm pointer-events-auto">
-                    <div className="w-96 rounded-xl border border-indigo-700/40 bg-slate-950/95 shadow-2xl p-6 text-center space-y-4">
+                    <div className="w-96 max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-xl border border-indigo-700/40 bg-slate-950/95 shadow-2xl p-6 text-center space-y-4">
                         <div>
                             <div className={`text-2xl font-display font-bold tracking-widest uppercase ${
                                 outcome.winner === 'player'

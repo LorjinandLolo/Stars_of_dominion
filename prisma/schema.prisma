@@ -23,8 +23,25 @@ model User {
   updatedAt     DateTime  @updatedAt
   sessions      Session[]
   accounts      Account[]
+  pushSubscriptions PushSubscription[]
 
   @@map("user")
+}
+
+// One phone or browser that agreed to push alerts. The worker sends to these
+// (lib/push/push-alerts.ts); a subscription the push service reports gone is
+// deleted on the failed send.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }
 
 model Session {

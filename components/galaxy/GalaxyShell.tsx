@@ -43,6 +43,20 @@ const CULL_BUFFER = HEX_WIDTH * 6;
 const PAN_COMMIT_THRESHOLD = HEX_WIDTH * 4;
 const HEX_HEIGHT = 2 * HEX_SIZE;
 
+// The viewBox spans the whole galaxy, so a zoom that suits a monitor leaves
+// hexes a few pixels wide on a phone. There, the camera works in screen scale:
+// map units per CSS pixel, so a hex is about 28px wide wherever it flies to.
+// Tablets and a phone turned sideways are wider, but still have no right-click.
+const PHONE_MAP_QUERY = '(max-width: 768px), (pointer: coarse)';
+const PHONE_FOCUS_UNITS_PER_PX = 1.1;
+const PHONE_CLOSEST_UNITS_PER_PX = 0.4;
+const MIN_ZOOM = 0.4;
+/** A finger wobbles: under this many pixels of travel it is still a tap. */
+const TAP_SLOP_PX = 10;
+/** A tap between stars lands on the nearest one within this many pixels. */
+const TAP_SNAP_PX = 28;
+const isPhoneWidth = () => window.matchMedia(PHONE_MAP_QUERY).matches;
+
 /** Convert axial hex coords to pixel center (pointy-top) */
 function hexToPixel(q: number, r: number): { x: number; y: number } {
     return {
@@ -281,7 +295,7 @@ export default function GalaxyShell() {
 
     const [isMobile, setIsMobile] = useState(false);
     useEffect(() => {
-        setIsMobile(window.matchMedia('(max-width: 768px)').matches);
+        setIsMobile(isPhoneWidth());
     }, []);
 
     const { minQ, maxQ, minR, maxR } = useMemo(() => {
@@ -311,6 +325,11 @@ export default function GalaxyShell() {
     const hasMoved = useRef(false);
     const lastMouse = useRef({ x: 0, y: 0 });
     const panRef = useRef({ x: 0, y: 0 });
+    /** Where the zoom actually is mid-pinch; `zoom` state catches up, as `pan` does. */
+    const liveZoomRef = useRef(1);
+    const touchRef = useRef<{ startX: number; startY: number; x: number; y: number; dist: number } | null>(null);
+    /** Phone: the system a tap picked for the selected fleet, waiting on Send. */
+    const [pendingMoveId, setPendingMoveId] = useState<string | null>(null);
     /**
      * The camera the last setPan was issued for. A ref, because `pan` state is
      * stale inside the drag handler until React commits — measuring drift
@@ -323,6 +342,12 @@ export default function GalaxyShell() {
     const focusTarget = useUIStore(s => s.focusTarget);
     const setFocusTarget = useUIStore(s => s.setFocusTarget);
 
+    /** The zoom at which one CSS pixel covers this many map units (the width decides in portrait). */
+    const zoomForScale = useCallback((unitsPerPx: number) => {
+        const width = svgRef.current?.getBoundingClientRect().width || window.innerWidth;
+        return (svgMaxX - svgMinX) / (width * unitsPerPx);
+    }, [svgMinX, svgMaxX]);
+
     useEffect(() => {
         if (focusTarget) {
             const px = hexToPixel(focusTarget.x, focusTarget.y);
@@ -333,14 +358,18 @@ export default function GalaxyShell() {
             panRef.current = next;
             committedPanRef.current = next;
             setPan(next);
-            if (focusTarget.zoom) setZoom(focusTarget.zoom);
+            if (focusTarget.zoom) setZoom(isPhoneWidth() ? zoomForScale(PHONE_FOCUS_UNITS_PER_PX) : focusTarget.zoom);
             setFocusTarget(null);
         }
-    }, [focusTarget, setFocusTarget, svgMinX, svgMaxX, svgMinY, svgMaxY]);
+    }, [focusTarget, setFocusTarget, svgMinX, svgMaxX, svgMinY, svgMaxY, zoomForScale]);
 
     const viewBoxFor = useCallback((camera: { x: number; y: number }, z: number) => {
         const w = (svgMaxX - svgMinX) / z;
-        const h = (svgMaxY - svgMinY) / z;
+        let h = (svgMaxY - svgMinY) / z;
+        // Portrait: the galaxy is wide, so "meet" would draw far more above and
+        // below the viewBox than the viewBox holds, and the cull would blank it.
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (rect && rect.width > 0 && isPhoneWidth()) h = w * (rect.height / rect.width);
         const cx = svgMinX + (svgMaxX - svgMinX) / 2 + camera.x;
         const cy = svgMinY + (svgMaxY - svgMinY) / 2 + camera.y;
         return { x: cx - w / 2, y: cy - h / 2, w, h };
@@ -358,21 +387,23 @@ export default function GalaxyShell() {
      */
     const unitsPerPixel = useCallback(() => {
         const el = svgRef.current;
-        const vb = viewBoxFor(panRef.current, zoom);
+        const vb = viewBoxFor(panRef.current, liveZoomRef.current);
         const rect = el?.getBoundingClientRect();
-        if (!rect || rect.width <= 0 || rect.height <= 0) return 2 / zoom;
+        if (!rect || rect.width <= 0 || rect.height <= 0) return 2 / liveZoomRef.current;
         return Math.max(vb.w / rect.width, vb.h / rect.height);
-    }, [viewBoxFor, zoom]);
+    }, [viewBoxFor]);
 
     /** Point the camera without re-rendering: the viewBox and the parallax layer. */
     const paintCamera = useCallback(() => {
-        const vb = viewBoxFor(panRef.current, zoom);
+        const vb = viewBoxFor(panRef.current, liveZoomRef.current);
         svgRef.current?.setAttribute("viewBox", vb.x + " " + vb.y + " " + vb.w + " " + vb.h);
         if (parallaxRef.current) {
             parallaxRef.current.style.transform =
                 "translate3d(" + (-panRef.current.x * 0.03) + "px, " + (-panRef.current.y * 0.03) + "px, 0)";
         }
-    }, [viewBoxFor, zoom]);
+    }, [viewBoxFor]);
+
+    useLayoutEffect(() => { if (!touchRef.current) liveZoomRef.current = zoom; }, [zoom]);
 
     // A render mid-drag (a sync landing, say) writes the RENDERED camera back
     // into the DOM. Put the live one back, or the map jumps under the cursor.
@@ -397,8 +428,15 @@ export default function GalaxyShell() {
 
     const handleSelectSystem = useCallback((id: string) => {
         if (!hasMoved.current) {
-            const currentSelected = useUIStore.getState().selectedSystemId;
-            setSelectedSystem(currentSelected === id ? null : id);
+            const state = useUIStore.getState();
+            // No right-click on a phone: with your fleet selected, a tap picks
+            // where it goes, and the bar at the top of the map confirms it.
+            const fleet = state.fleets.find((f: any) => f.id === state.selectedFleetId);
+            if (isPhoneWidth() && fleet && fleet.factionId === state.playerFactionId && fleet.currentSystemId !== id) {
+                setPendingMoveId(id);
+                return;
+            }
+            setSelectedSystem(state.selectedSystemId === id ? null : id);
         }
     }, [setSelectedSystem]);
 
@@ -489,6 +527,89 @@ export default function GalaxyShell() {
         }
     };
 
+    const readTouches = (touches: React.TouchList) => {
+        const a = touches[0];
+        const b = touches[1];
+        if (!b) return { x: a.clientX, y: a.clientY, dist: 0 };
+        return {
+            x: (a.clientX + b.clientX) / 2,
+            y: (a.clientY + b.clientY) / 2,
+            dist: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+        };
+    };
+
+    const handleTouchStart = (e: React.TouchEvent) => {
+        const t = readTouches(e.touches);
+        hasMoved.current = e.touches.length > 1;
+        touchRef.current = { startX: t.x, startY: t.y, ...t };
+        setDragging(true);
+    };
+
+    const handleTouchMove = (e: React.TouchEvent) => {
+        const g = touchRef.current;
+        if (!g) return;
+        const t = readTouches(e.touches);
+        if (!hasMoved.current && Math.hypot(t.x - g.startX, t.y - g.startY) < TAP_SLOP_PX) return;
+        hasMoved.current = true;
+
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const before = unitsPerPixel();
+        if (t.dist > 0 && g.dist > 0) {
+            liveZoomRef.current = Math.min(zoomForScale(PHONE_CLOSEST_UNITS_PER_PX), Math.max(MIN_ZOOM, liveZoomRef.current * (t.dist / g.dist)));
+        }
+        const after = unitsPerPixel();
+        // Keep the point under the fingers under the fingers, through both the
+        // pan and the zoom. With one finger before === after and this is a drag.
+        panRef.current = {
+            x: panRef.current.x + (g.x - cx) * before - (t.x - cx) * after,
+            y: panRef.current.y + (g.y - cy) * before - (t.y - cy) * after,
+        };
+        touchRef.current = { ...g, ...t };
+        paintCamera();
+
+        if (Math.abs(panRef.current.x - committedPanRef.current.x) > PAN_COMMIT_THRESHOLD
+            || Math.abs(panRef.current.y - committedPanRef.current.y) > PAN_COMMIT_THRESHOLD) {
+            committedPanRef.current = { ...panRef.current };
+            setPan({ ...panRef.current });
+        }
+        // Zooming out reveals systems the cull left out.
+        if (Math.abs(Math.log(liveZoomRef.current / zoom)) > 0.25) setZoom(liveZoomRef.current);
+    };
+
+    const handleTouchEnd = (e: React.TouchEvent) => {
+        if (e.touches.length > 0) {
+            // One finger of a pinch lifted: carry on from the one still down.
+            const t = readTouches(e.touches);
+            touchRef.current = { startX: t.x, startY: t.y, ...t };
+            return;
+        }
+        touchRef.current = null;
+        endDrag();
+        setZoom(liveZoomRef.current);
+    };
+
+    /** A tap that hit no hex: take the nearest star, because fingers are not cursors. */
+    const handleMapClick = (e: React.MouseEvent) => {
+        if (!isMobile) return;
+        const rect = svgRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const scale = unitsPerPixel();
+        const vb = viewBoxFor(panRef.current, liveZoomRef.current);
+        const wx = vb.x + vb.w / 2 + (e.clientX - rect.left - rect.width / 2) * scale;
+        const wy = vb.y + vb.h / 2 + (e.clientY - rect.top - rect.height / 2) * scale;
+        let nearest: string | null = null;
+        let best = TAP_SNAP_PX * scale;
+        for (const sys of systems as any[]) {
+            const p = hexToPixel(sys.q, sys.r);
+            const d = Math.hypot(p.x - wx, p.y - wy);
+            if (d < best) { best = d; nearest = sys.id; }
+        }
+        if (nearest) handleSelectSystem(nearest);
+    };
+
     const playerFaction = factions[playerState.factionId || ''];
     const reserves = playerFaction?.reserves || {};
 
@@ -496,6 +617,7 @@ export default function GalaxyShell() {
     // crosshair cursor signals "right-click to issue a move order" (EaW-style).
     const selectedFleetObj = fleets.find((f: any) => f.id === selectedFleetId);
     const targetingMode = !!selectedFleetObj && selectedFleetObj.factionId === playerFactionId;
+    const pendingMoveSystem = pendingMoveId ? systemMap.get(pendingMoveId) : null;
 
     return (
         <div
@@ -521,7 +643,18 @@ export default function GalaxyShell() {
                 <div className="absolute inset-0 gx-starfield" />
             </div>
 
-            <svg id="galaxy-map-canvas" ref={svgRef} viewBox={dynamicVb} className="absolute inset-0 w-full h-full" preserveAspectRatio="xMidYMid meet">
+            <svg
+                id="galaxy-map-canvas"
+                ref={svgRef}
+                viewBox={dynamicVb}
+                className="absolute inset-0 w-full h-full touch-none"
+                preserveAspectRatio="xMidYMid meet"
+                onTouchStart={handleTouchStart}
+                onTouchMove={handleTouchMove}
+                onTouchEnd={handleTouchEnd}
+                onTouchCancel={handleTouchEnd}
+                onClick={handleMapClick}
+            >
                 <defs>
                     <filter id="hex-glow" x="-20%" y="-20%" width="140%" height="140%">
                         <feGaussianBlur stdDeviation="2" result="blur" />
@@ -662,7 +795,7 @@ export default function GalaxyShell() {
                             isMobile={isMobile}
                             hexPoints={HEX_POINTS}
                             onSelect={handleSelectSystem}
-                            onOrder={handleOrderToSystem}
+                            onOrder={isMobile ? handleSelectSystem : handleOrderToSystem}
                             targeting={targetingMode}
                             isCapital={capitalSet.has(sys.id)}
                             ownerColor={factionColor(sys.ownerId)}
@@ -826,7 +959,9 @@ export default function GalaxyShell() {
                                             // Not ours: whose is it? (FleetInspector)
                                             setInspectedFleetId(fleet.id);
                                         }
-                                        if (clickSystemId) setSelectedSystem(clickSystemId);
+                                        // A phone's system sheet would cover the map you are about to tap.
+                                        if (clickSystemId && !(isMobile && isMine)) setSelectedSystem(clickSystemId);
+                                        else if (isMobile && isMine) setSelectedSystem(null);
                                     }}
                                 >
                                 <g transform={`rotate(${angle})`}>
@@ -996,6 +1131,34 @@ export default function GalaxyShell() {
             </div>
 
             <OverlayPicker result={overlayResult} />
+            {isMobile && targetingMode && (
+                <div className="absolute inset-x-2 top-2 z-40 flex items-center gap-2 rounded-xl border border-indigo-500/40 bg-slate-950/95 p-2 pl-3 text-[13px] leading-snug text-slate-200 shadow-2xl pointer-events-auto">
+                    <span className="flex-1 min-w-0">
+                        {!isFleetOperational(selectedFleetObj)
+                            ? `${selectedFleetObj.name ?? 'This fleet'} has no ships and cannot move.`
+                            : pendingMoveSystem
+                                ? <>Send {selectedFleetObj.name ?? 'fleet'} to <b>{pendingMoveSystem.name}</b>?</>
+                                : `Tap a system to send ${selectedFleetObj.name ?? 'this fleet'} there.`}
+                    </span>
+                    {pendingMoveSystem && isFleetOperational(selectedFleetObj) && (
+                        <button
+                            onClick={() => { handleOrderToSystem(pendingMoveSystem.id); setPendingMoveId(null); }}
+                            className="min-h-[40px] shrink-0 rounded-lg bg-indigo-500/30 border border-indigo-400/50 px-4 text-indigo-100"
+                        >
+                            Send
+                        </button>
+                    )}
+                    <button
+                        onClick={() => {
+                            if (pendingMoveSystem) setPendingMoveId(null);
+                            else setSelectedFleetId(null);
+                        }}
+                        className="min-h-[40px] shrink-0 rounded-lg px-3 text-slate-400"
+                    >
+                        {pendingMoveSystem ? 'Cancel' : 'Done'}
+                    </button>
+                </div>
+            )}
             <FleetCommandBar />
             <SystemContextPanel />
             <CrisisBottomTray />

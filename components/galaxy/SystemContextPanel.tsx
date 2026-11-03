@@ -940,6 +940,8 @@ function SystemForcesPanel({
 
 // ── Main panel ─────────────────────────────────────────────────────────────────
 function SystemContextPanel() {
+    // The phone sheet sits over the goal card, so also over these two views.
+    const coveredOnPhone = useUIStore(s => !!s.surfacePlanetId || !!s.systemViewId);
     const {
         selectedSystemId,
         systems,
@@ -1220,10 +1222,11 @@ function SystemContextPanel() {
     return (
         <div
             id="system-context-panel"
-            className="absolute top-24 left-4 z-30 pointer-events-auto flex flex-col"
-            // Stops above the Command Dock (4rem + gap) instead of running
-            // under it: the old 75vh cut the last planet card in half.
-            style={{ width: '320px', maxHeight: 'calc(100% - 6rem - 5rem)' }}
+            // On a phone a bottom sheet, over the goal card, with the map still
+            // showing above it. Wide, it stops above the Command Dock (4rem + gap)
+            // instead of running under it: the old 75vh cut the last planet card
+            // in half.
+            className={`absolute left-2 right-2 bottom-2 max-h-[55%] z-50 md:z-30 md:left-4 md:right-auto md:bottom-auto md:top-24 md:w-80 md:max-h-[calc(100%-11rem)] pointer-events-auto flex-col ${coveredOnPhone ? 'hidden md:flex' : 'flex'}`}
             onWheel={(e) => e.stopPropagation()}
         >
             <div className="flex flex-col min-h-0 bg-slate-950/95 backdrop-blur-md border border-slate-700/60 rounded-xl shadow-2xl overflow-hidden">

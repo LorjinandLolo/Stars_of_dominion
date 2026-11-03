@@ -60,6 +60,7 @@ import { hasAsteroidBelt, findBeltAmbusher, ambushedFleet } from '../lib/movemen
 import { fireNotification } from '../lib/time/notification-hooks';
 import { quoteRelayPing } from '../lib/exploration/ping-cost';
 import { drainNotifications } from '../lib/time/notification-hooks';
+import { sendPushAlerts } from '../lib/push/push-alerts';
 import { registerFactionLabels } from '../lib/time/notification-names';
 import { setDelegation, isDelegatedSystem, isDelegated } from '../lib/delegation/delegation-service';
 import { resolveProposal, revokeAutoApprove } from '../lib/delegation/advisor-proposals';
@@ -1262,6 +1263,9 @@ async function runGameTick() {
                     if (buf.length > 100) buf.splice(0, buf.length - 100);
                 }
             }
+            // Not awaited: a slow push service must not stall the tick.
+            void sendPushAlerts(pendingNotes, [...world.economy.factions.keys()])
+                .catch((e: any) => console.error('[Tick Worker] push alerts failed:', e.message));
         } catch (e: any) {
             console.error('[Tick Worker] notification delivery failed:', e.message);
         }

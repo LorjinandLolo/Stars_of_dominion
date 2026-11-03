@@ -78,6 +78,12 @@ services:
       INVITE_REQUIRED: ${INVITE_REQUIRED:-}
       # off = record nothing about how the game is played (lib/telemetry).
       TELEMETRY: ${TELEMETRY:-}
+      # Phone alerts. Empty = alerts stay off. Make a pair once with
+      # `npx web-push generate-vapid-keys` and keep it: a new pair silently
+      # orphans every phone that already subscribed.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
       # Only read by setup, and only on an empty database: creates DEV 1/DEV 2
       # with this password. Leave unset on a server friends play on.
       DEV_DUEL_PASSWORD: ${DEV_DUEL_PASSWORD:-}

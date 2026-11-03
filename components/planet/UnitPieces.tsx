@@ -174,11 +174,14 @@ export default function UnitPieces({
             const legal = legalMoves(surface, war, formation, undefined, terrainCostOverride).some(o => o.sectorIndex === idx);
             if (legal) onOrderMove(formation, idx);
         };
+        const cancel = () => setDrag(null);
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', cancel);
         return () => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
+            window.removeEventListener('pointercancel', cancel);
         };
     }, [drag, formations, surface, war, toBoard, districtAt, onOrderMove, redeployMode]);
 

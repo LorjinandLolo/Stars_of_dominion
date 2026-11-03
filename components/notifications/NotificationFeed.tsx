@@ -6,6 +6,7 @@ import React from 'react';
 import { X, Check, CheckCheck, Trash2 } from 'lucide-react';
 import { useNotificationStore, needsAttention, PRIORITY_COLORS, CATEGORY_ICONS } from '@/lib/notifications/notification-store';
 import { useUIStore } from '@/lib/store/ui-store';
+import PushToggle from '@/components/pwa/PushToggle';
 import { humanizeNotification } from '@/lib/time/notification-names';
 import type { NavTab } from '@/types/ui-state';
 
@@ -139,6 +140,7 @@ export default function NotificationFeed() {
                         Show {hidden} routine notice{hidden === 1 ? '' : 's'}
                     </button>
                 )}
+                <PushToggle />
             </div>
         </>
     );

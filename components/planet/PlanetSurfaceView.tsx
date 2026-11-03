@@ -447,7 +447,7 @@ export default function PlanetSurfaceView() {
                         With anything in orbit the board narrows so the station
                         fits beside the planet. */}
                     <div className="relative w-full h-full max-h-[92vmin]"
-                        style={{ maxWidth: inOrbit ? 'min(92vmin, calc((100vw - 300px) / 1.7))' : '92vmin' }}>
+                        style={{ maxWidth: inOrbit ? 'min(92vmin, max(280px, calc((100vw - 300px) / 1.7)))' : '92vmin' }}>
                     {inOrbit && (
                         <svg viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`} className="absolute inset-0 w-full h-full pointer-events-none" style={{ overflow: 'visible' }}>
                             <OrbitLayer planet={planet} side="back" fleets={fleets} nowSeconds={nowSeconds} isOwner={isOwner} />
@@ -456,7 +456,9 @@ export default function PlanetSurfaceView() {
                     <svg
                         ref={boardRef}
                         viewBox={`0 0 ${BOARD_SIZE} ${BOARD_SIZE}`}
-                        className="relative w-full h-full"
+                        // touch-none: without it the browser takes a finger drag
+                        // for itself and cancels the piece being dragged.
+                        className="relative w-full h-full touch-none"
                         onMouseLeave={() => setHover(null)}
                         // Right-click is a game order, not a browser menu: it
                         // marches the selection to whatever district is under
