@@ -37,6 +37,7 @@ import { CIVILIAN_SHIPS, civilianCount, isCivilianFleet, isCivilianShip, EXPLORE
 import { foundOutpost, newCivilianFleet, refreshDockedCivilians, settleWorld } from '../lib/combat/civilian-service';
 import { grantStarterKits } from '../lib/start/starter-kit';
 import { CRASH_SPEED, crashCost } from '../lib/tech/crash-program';
+import { MAX_QUEUE, fillSlotsFromQueue, researchPath } from '../lib/tech/queue';
 import { QUICK_BUILD_SECONDS } from '../lib/construction/build-time';
 import { DEED_AGENTS_RECRUITED, DEED_OPS_LAUNCHED } from '../lib/tech/deed-metrics';
 import { outpostBombarded, outpostCaptured, outpostOrder, surfaceLocked, tickOutposts } from '../lib/outposts/outpost-service';
@@ -3270,6 +3271,38 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
                     recordOrderFailure(world, factionId, actionId, `Research could not start: ${e.message}`);
                 }
             }
+            break;
+        }
+
+        case 'TECH_QUEUE_RESEARCH': {
+            // payload: { techId, append? } — lib/tech/queue.ts. Queues the road
+            // to techId (replacing the queue, or after it with append) and
+            // starts what it can at once.
+            let techState = world.tech.get(factionId);
+            if (!techState) {
+                techState = TechEngine.initPlayerState(factionId);
+                world.tech.set(factionId, techState);
+            }
+            const path = researchPath(techState, payload.techId);
+            if (path.error) {
+                recordOrderFailure(world, factionId, actionId, `Could not queue research: ${path.error}`);
+                break;
+            }
+            const kept = payload.append ? (techState.researchQueue ?? []) : [];
+            const queue = [...kept, ...path.ids.filter(id => !kept.includes(id))];
+            if (queue.length > MAX_QUEUE) {
+                recordOrderFailure(world, factionId, actionId, `The research queue holds ${MAX_QUEUE} technologies.`);
+                break;
+            }
+            techState.researchQueue = queue;
+            for (const _ of fillSlotsFromQueue(techState, world.nowSeconds)) bumpMetric(world, factionId, DEED_RESEARCH_STARTED);
+            console.log(`[Order] ${factionId} queued research toward ${payload.techId}: ${queue.length} in queue.`);
+            break;
+        }
+
+        case 'TECH_CLEAR_QUEUE': {
+            const techState = world.tech.get(factionId);
+            if (techState) techState.researchQueue = [];
             break;
         }
 

@@ -82,8 +82,8 @@ async function main() {
     check('techId cleared', freed.techId === null, `got ${freed.techId}`);
     check('slot is assignable (empty status or null techId)',
         freed.status === 'empty' || freed.techId === null, `status ${freed.status}`);
-    const second = TechEngine.assignResearch(after, 'slot-1', 'eco_t1_2', clock);
-    check('a second research can start', second.activeSlots[0].techId === 'eco_t1_2');
+    const second = TechEngine.assignResearch(after, 'slot-1', 'eco_t1_3', clock);
+    check('a second research can start', second.activeSlots[0].techId === 'eco_t1_3');
 
     // ── 4. Identity forks ───────────────────────────────────────────────────
     console.log('\n[4] mutual exclusivity through the shared unlock path');

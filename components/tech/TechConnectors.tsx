@@ -2,7 +2,7 @@
 
 import React from 'react';
 import type { Tech } from '@/lib/tech/types';
-import { ROW_GAP_HALF, canvasSize, nodeRect, type GridOffset, type Rect } from './layout';
+import { canvasSize, nodeRect, type GridOffset, type Rect } from './layout';
 
 type EdgeKind = 'highlight' | 'active' | 'idle' | 'faint';
 
@@ -22,58 +22,17 @@ const EDGE_STYLE: Record<EdgeKind, { stroke: string; glow: string; width: number
 
 const EDGE_KINDS: EdgeKind[] = ['faint', 'idle', 'active', 'highlight'];
 
-/** Corner radius of the up-and-over lane; capped so it never exceeds the half gap it lives in. */
-const LANE_RADIUS = Math.min(10, ROW_GAP_HALF);
-
-const gx = (t: Tech) => t.position?.x ?? 0;
-const gy = (t: Tech) => t.position?.y ?? 0;
-
 /**
- * Anchors depend on where the child sits relative to the parent. The old tree
- * always left the parent's bottom and entered the child's top, which is right
- * for the common row-to-row edge but sends a same-row edge looping back up
- * through the parent's own body and into the child from above, arrowhead
- * pointing the wrong way. Every tree has such edges (the T2 *_1 -> *_2/*_3
- * sub-branch fans), so they get side anchors instead.
+ * The tree reads left to right: every prerequisite sits in an earlier column,
+ * so an edge leaves the parent's right side and enters the child's left side
+ * with horizontal tangents. A cross-lane edge (another domain feeding this
+ * one) bends smoothly between the two rows.
  */
-function routeEdge(parent: Tech, child: Tech, pr: Rect, cr: Rect, skipsSibling: boolean): string {
-    const dy = gy(child) - gy(parent);
-
-    if (dy !== 0) {
-        // Row-to-row: vertical tangents so the bezier leaves and enters square on.
-        // A child above its parent (none authored today, but nothing forbids it)
-        // just swaps the two edges rather than looping around.
-        const from = { x: pr.x + pr.w / 2, y: dy > 0 ? pr.y + pr.h : pr.y };
-        const to = { x: cr.x + cr.w / 2, y: dy > 0 ? cr.y : cr.y + cr.h };
-        const midY = (from.y + to.y) / 2;
-        return `M ${from.x} ${from.y} C ${from.x} ${midY} ${to.x} ${midY} ${to.x} ${to.y}`;
-    }
-
-    const dir = gx(child) > gx(parent) ? 1 : -1;
-
-    if (!skipsSibling) {
-        // Neighbours on the same row: a straight run through the gap between them.
-        const fromX = dir > 0 ? pr.x + pr.w : pr.x;
-        const toX = dir > 0 ? cr.x : cr.x + cr.w;
-        return `M ${fromX} ${pr.y + pr.h / 2} L ${toX} ${cr.y + cr.h / 2}`;
-    }
-
-    // A sibling sits between them, so a straight run would pass behind its card
-    // and read as a chain through it. Go up into the row gap, across, and back
-    // down. The lane leaves and enters at the quarter points of the top edge so
-    // it stays clear of the centre anchor that row-above parents use.
-    const r = LANE_RADIUS;
-    const fromX = pr.x + pr.w / 2 + dir * (pr.w / 4);
-    const toX = cr.x + cr.w / 2 - dir * (cr.w / 4);
-    const laneY = pr.y - ROW_GAP_HALF;
-    return [
-        `M ${fromX} ${pr.y}`,
-        `L ${fromX} ${laneY + r}`,
-        `Q ${fromX} ${laneY} ${fromX + dir * r} ${laneY}`,
-        `L ${toX - dir * r} ${laneY}`,
-        `Q ${toX} ${laneY} ${toX} ${laneY + r}`,
-        `L ${toX} ${cr.y}`,
-    ].join(' ');
+function routeEdge(pr: Rect, cr: Rect): string {
+    const from = { x: pr.x + pr.w, y: pr.y + pr.h / 2 };
+    const to = { x: cr.x, y: cr.y + cr.h / 2 };
+    const bend = Math.max(24, Math.min(90, (to.x - from.x) / 2));
+    return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y} ${to.x - bend} ${to.y} ${to.x} ${to.y}`;
 }
 
 interface TechConnectorsProps {
@@ -96,20 +55,6 @@ export default function TechConnectors({
     const byId = new Map(techs.map(t => [t.id, t] as const));
     const unlocked = new Set(unlockedTechIds);
 
-    // Column occupancy per row, so a same-row edge can tell whether another
-    // card sits in its way.
-    const rows = new Map<number, number[]>();
-    for (const t of techs) {
-        const row = rows.get(gy(t));
-        if (row) row.push(gx(t));
-        else rows.set(gy(t), [gx(t)]);
-    }
-    const hasCardBetween = (a: Tech, b: Tech) => {
-        const lo = Math.min(gx(a), gx(b));
-        const hi = Math.max(gx(a), gx(b));
-        return (rows.get(gy(a)) ?? []).some(x => x > lo && x < hi);
-    };
-
     const edges: Edge[] = [];
     for (const tech of techs) {
         for (const preId of tech.prerequisites ?? []) {
@@ -127,10 +72,9 @@ export default function TechConnectors({
                 kind = unlocked.has(parent.id) ? 'active' : 'idle';
             }
 
-            const skipsSibling = gy(parent) === gy(tech) && hasCardBetween(parent, tech);
             edges.push({
                 id: `${parent.id}-${tech.id}`,
-                d: routeEdge(parent, tech, pr, cr, skipsSibling),
+                d: routeEdge(pr, cr),
                 kind,
             });
         }

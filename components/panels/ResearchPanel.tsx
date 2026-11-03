@@ -18,6 +18,9 @@ import {
     Maximize2,
     Signpost,
     Sparkles,
+    Network,
+    ListOrdered,
+    X,
 } from 'lucide-react';
 import { TechTreeType, TechTier, type Tech } from '@/lib/tech/types';
 import { registry } from '@/lib/tech/engine';
@@ -33,28 +36,33 @@ import ForkRails from '../tech/ForkRails';
 import PathSheet from '../tech/PathSheet';
 import { closedBy, closedTechIds, forkChoices, forkCost, forkLabel, forkReadiness, forksOf, requiredForkOption } from '@/lib/tech/forks';
 import { SIM_SECONDS_PER_REAL_SECOND } from '@/lib/time/time-config';
+import { researchPath } from '@/lib/tech/queue';
+import { unlocksOf } from '@/lib/tech/unlocks';
 import {
     GUTTER_W,
     TIER_NAMES,
     TIER_NUMERALS,
     canvasSize,
-    gridOffset,
     nodeRect,
-    tierBands,
+    webLayout,
 } from '../tech/layout';
 
 const MIN_SCALE = 0.3;
 const MAX_SCALE = 1.5;
 const SCALE_STEP = 0.1;
-// Every tree spans grid x 0..18 (~4300px), so a width-fit lands well below the
-// zoom buttons' floor on any real display. Fit gets its own floor; the buttons
+// The whole web is ~3000px square, so a fit lands well below the zoom
+// buttons' floor on any real display. Fit gets its own floor; the buttons
 // keep theirs, so one click of + walks back up into readable range.
 const FIT_MIN_SCALE = 0.12;
 // An authorized order rides the order queue to the worker and comes back on a
 // later sync; hold the card in "authorizing" until then, or give up after this.
 const PENDING_TIMEOUT_MS = 30_000;
 
-const BRANCHES = [
+/** 'all' is the whole web; a domain shows its own lane only. */
+type BranchView = TechTreeType | 'all';
+
+const BRANCHES: { id: BranchView; label: string; icon: typeof Eye; color: string; bg: string; border: string }[] = [
+    { id: 'all', label: 'Full tree', icon: Network, color: 'text-indigo-300', bg: 'bg-indigo-400/10', border: 'border-indigo-400/20' },
     { id: TechTreeType.ESPIONAGE, label: 'Espionage', icon: Eye, color: 'text-violet-400', bg: 'bg-violet-400/10', border: 'border-violet-400/20' },
     { id: TechTreeType.MILITARY, label: 'Military', icon: Shield, color: 'text-red-400', bg: 'bg-red-400/10', border: 'border-red-400/20' },
     { id: TechTreeType.ECONOMY, label: 'Economy', icon: TrendingUp, color: 'text-green-400', bg: 'bg-green-400/10', border: 'border-green-400/20' },
@@ -62,8 +70,11 @@ const BRANCHES = [
     { id: TechTreeType.INFRASTRUCTURE, label: 'Infrastructure', icon: Atom, color: 'text-amber-400', bg: 'bg-amber-400/10', border: 'border-amber-400/20' },
 ];
 
-// Band tint per tier; the gutter label and the canvas band share it so the
-// reader can match the two at a glance even when the band is scrolled far right.
+const LANE_LABEL: Record<string, { label: string; color: string }> = Object.fromEntries(
+    BRANCHES.filter(b => b.id !== 'all').map(b => [b.id, { label: b.label, color: b.color }]),
+);
+
+// Era tint per tier: the column band behind the cards and its label on top.
 const TIER_STYLE: Record<TechTier, { band: string; label: string }> = {
     [TechTier.FOUNDATION]: { band: 'bg-slate-500/[0.06] border-slate-400/20', label: 'text-slate-300' },
     [TechTier.EXPANSION]: { band: 'bg-indigo-500/[0.06] border-indigo-400/20', label: 'text-indigo-300' },
@@ -82,7 +93,7 @@ const FIRST_PROJECT_ID = 'research-first-project';
  * A good first project, in order of preference: plain, useful, no strings.
  * The card names the first of these the empire has not already got.
  */
-const FIRST_PROJECTS = ['eco_t1_1', 'inf_t1_3', 'inf_t1_1', 'eco_t1_7', 'mil_t1_1'];
+const FIRST_PROJECTS = ['eco_t1_1', 'inf_t1_1', 'inf_t1_2', 'mil_t1_1', 'dip_t1_1'];
 /** A veteran opening the panel for the first time on a new device is not a new player. */
 const FIRST_PROJECT_MAX_UNLOCKED = 4;
 
@@ -92,10 +103,8 @@ export default function ResearchPanel() {
     const techState = useUIStore(s => s.techState);
     const playerFactionId = useUIStore(s => s.playerState.factionId);
 
-    // A brand-new empire opens on Economy, where the first-project card points;
-    // anyone further along opens where they always did.
-    const [activeBranch, setActiveBranch] = useState<TechTreeType>(() =>
-        (useUIStore.getState().techState?.unlockedTechIds?.length ?? 0) === 0 ? TechTreeType.ECONOMY : TechTreeType.ESPIONAGE);
+    // Everyone opens on the whole web, the way a Civilization tree reads.
+    const [activeBranch, setActiveBranch] = useState<BranchView>('all');
     /** The fork the Pick-a-path sheet is open on. */
     const [pathGroup, setPathGroup] = useState<string | null>(null);
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -113,10 +122,15 @@ export default function ResearchPanel() {
     // Keyed over every tree, not just the visible one, so the inspector can name
     // a cross-tree prerequisite instead of showing a blank link.
     const byId = useMemo(() => new Map(allTechs.map(t => [t.id, t] as const)), [allTechs]);
-    const techs = useMemo(() => allTechs.filter(t => t.tree === activeBranch), [allTechs, activeBranch]);
-    const offset = useMemo(() => gridOffset(techs), [techs]);
+    // Laid out as one left-to-right web; `techs` carry their place in it.
+    const layout = useMemo(
+        () => webLayout(allTechs.filter(t => !t.id.startsWith('emg_') && (activeBranch === 'all' || t.tree === activeBranch))),
+        [allTechs, activeBranch],
+    );
+    const techs = layout.techs;
+    const offset = useMemo(() => ({ x: 0, y: 0 }), []);
     const canvas = useMemo(() => canvasSize(techs, offset), [techs, offset]);
-    const bands = useMemo(() => tierBands(techs, offset), [techs, offset]);
+    const laidById = useMemo(() => new Map(techs.map(t => [t.id, t] as const)), [techs]);
 
     const unlockedIds = useMemo(() => new Set(techState.unlockedTechIds), [techState.unlockedTechIds]);
     const lockedIds = useMemo(() => new Set(techState.lockedTechIds ?? []), [techState.lockedTechIds]);
@@ -125,7 +139,13 @@ export default function ResearchPanel() {
     // Forks of no return (lib/tech/forks.ts). A fork is decided when research
     // starts, so an option being researched — or just authorized here — counts.
     const forks = useMemo(() => forksOf(allTechs), [allTechs]);
-    const treeForks = useMemo(() => [...forks.values()].filter(f => f.tree === activeBranch), [forks, activeBranch]);
+    // Fork options carry their place in the web, so the rails can find them.
+    const treeForks = useMemo(() => [...forks.values()]
+        .filter(f => activeBranch === 'all' || f.tree === activeBranch)
+        .map(f => ({ ...f, options: f.options.map(o => laidById.get(o.id) ?? o) })), [forks, activeBranch, laidById]);
+    const researchQueue = useMemo(() => techState.researchQueue ?? [], [techState.researchQueue]);
+    const queuePos = useMemo(() => new Map(researchQueue.map((id, i) => [id, i + 1] as const)), [researchQueue]);
+    const boosted = useMemo(() => new Set(techState.boostedTechIds ?? []), [techState.boostedTechIds]);
     const committedIds = useMemo(() => new Set<string>([
         ...unlockedIds,
         ...activeSlots.map(s => s.techId).filter((id): id is string => !!id),
@@ -278,6 +298,12 @@ export default function ResearchPanel() {
         return 'unavailable';
     }, [byId, unlockedIds, lockedIds, closedIds, activeSlots, pendingIds, allTechs]);
 
+    // The whole web holds ten forks; the strip names only those in play: decided,
+    // or with an option the empire can reach now. A domain view names all of its own.
+    const stripForks = useMemo(() => activeBranch !== 'all' ? treeForks : treeForks.filter(f =>
+        choices.has(f.group) || f.options.some(o => { const st = statusOf(o.id); return st === 'available' || st === 'held'; })),
+    [activeBranch, treeForks, choices, statusOf]);
+
     const handleNodeSelect = useCallback((techId: string) => {
         setError(null);
         setSelectedId(cur => (cur === techId ? null : techId));
@@ -291,7 +317,8 @@ export default function ResearchPanel() {
         setError(null);
         // Same reset the branch tabs do: a stale query would dim the new tree.
         setActiveBranch(prev => {
-            if (prev !== tech.tree) setSearch('');
+            if (prev === 'all' || prev === tech.tree) return prev;
+            setSearch('');
             return tech.tree;
         });
         setSelectedId(techId);
@@ -309,7 +336,7 @@ export default function ResearchPanel() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeBranch]);
 
-    const handleBranchChange = (branch: TechTreeType) => {
+    const handleBranchChange = (branch: BranchView) => {
         setActiveBranch(branch);
         setSelectedId(null);
         setSearch('');
@@ -344,6 +371,28 @@ export default function ResearchPanel() {
             setBusy(false);
         }
     };
+
+    // Civilization's signature move: pick a far technology and the empire walks
+    // the road to it (lib/tech/queue.ts). The worker recomputes the same path.
+    const queueResearch = async (techId: string, append = false) => {
+        setError(null);
+        const tech = byId.get(techId);
+        const path = researchPath(techState, techId);
+        if (path.error) { setError(path.error); return; }
+        const res = await dispatchOrder({
+            actionId: 'TECH_QUEUE_RESEARCH',
+            factionId: playerFactionId,
+            payload: { techId, append },
+            label: `Research path: ${tech?.name ?? techId}`,
+        });
+        if (!res.success) setError(res.error ?? 'The research queue could not be set.');
+    };
+    const clearQueue = () => {
+        void dispatchOrder({ actionId: 'TECH_CLEAR_QUEUE', factionId: playerFactionId, payload: {}, label: 'Clear research queue' });
+    };
+
+    // What the inspector previews for the selected tech: the road the queue would take.
+    const selectedPath = useMemo(() => (selectedId ? researchPath(techState, selectedId) : null), [selectedId, techState]);
 
     const startFirstProject = (techId: string) => {
         void patchUiPrefs({ opened: [FIRST_PROJECT_ID] });
@@ -523,7 +572,7 @@ export default function ResearchPanel() {
                         <p className="text-[10px] font-display uppercase tracking-[0.2em] text-indigo-200">A good first project</p>
                         <p className="text-sm text-white">
                             {firstProject.name}
-                            <span className="ml-2 text-[9px] font-mono uppercase text-slate-400">{firstProject.tree} · tier I</span>
+                            <span className="ml-2 text-[9px] font-mono uppercase text-slate-400">{firstProject.tree} · era I</span>
                         </p>
                         <p className="text-[11px] text-slate-300 leading-relaxed">{firstProject.mechanicalEffect ?? firstProject.description}</p>
                         <p className="text-[10px] text-slate-400 leading-relaxed">
@@ -543,7 +592,7 @@ export default function ResearchPanel() {
                         </button>
                         <button
                             type="button"
-                            onClick={() => { if (activeBranch !== firstProject.tree) handleBranchChange(firstProject.tree); setSelectedId(firstProject.id); scrollNodeIntoView(firstProject.id); }}
+                            onClick={() => { if (activeBranch !== 'all' && activeBranch !== firstProject.tree) handleBranchChange('all'); setSelectedId(firstProject.id); scrollNodeIntoView(firstProject.id); }}
                             className="text-[10px] text-slate-400 hover:text-slate-200"
                         >
                             Show it on the tree
@@ -586,12 +635,12 @@ export default function ResearchPanel() {
             )}
 
             {/* This tree's forks of no return, decided or not. Click to find one on the map. */}
-            {treeForks.length > 0 && (
+            {stripForks.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 px-6 py-1.5 border-b border-white/5 bg-amber-950/10" aria-label="Forks in this tree">
                     <span className="flex items-center gap-1 text-[8px] uppercase tracking-widest text-amber-300/80">
                         <Signpost size={10} /> Forks
                     </span>
-                    {treeForks.map(fork => {
+                    {stripForks.map(fork => {
                         const chosen = choices.get(fork.group);
                         return (
                             <button
@@ -613,6 +662,32 @@ export default function ResearchPanel() {
                 </div>
             )}
 
+            {/* The research queue: what the labs take up next, in order. */}
+            {researchQueue.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 px-6 py-1.5 border-b border-white/5 bg-indigo-950/30" aria-label="Research queue">
+                    <span className="flex items-center gap-1 text-[8px] uppercase tracking-widest text-indigo-300/90 mr-1">
+                        <ListOrdered size={11} /> Queue
+                    </span>
+                    {researchQueue.map((id, i) => (
+                        <button
+                            key={id}
+                            type="button"
+                            onClick={() => handleInspectorSelect(id)}
+                            className="flex items-center gap-1 px-2 py-0.5 rounded-full border border-indigo-400/30 bg-indigo-500/10 text-[9px] text-indigo-100 hover:bg-indigo-500/25"
+                        >
+                            <span className="font-mono text-indigo-300">{i + 1}</span> {byId.get(id)?.name ?? id}
+                        </button>
+                    ))}
+                    <button
+                        type="button"
+                        onClick={clearQueue}
+                        className="ml-1 flex items-center gap-1 px-2 py-0.5 rounded-full border border-white/10 text-[9px] text-slate-400 hover:text-slate-200"
+                    >
+                        <X size={10} /> Clear
+                    </button>
+                </div>
+            )}
+
             {/* Legend */}
             <div className="flex items-center gap-4 px-6 py-1.5 border-b border-white/5 bg-black/20" aria-label="Legend">
                 {STATUS_ORDER.map(status => (
@@ -621,6 +696,9 @@ export default function ResearchPanel() {
                         {STATUS_META[status].label}
                     </span>
                 ))}
+                <span className="flex items-center gap-1.5 text-[8px] uppercase tracking-widest text-yellow-300/80" title="Do the deed named on the card and part of the research is paid">
+                    <Sparkles size={10} /> Breakthrough
+                </span>
                 {selectedId && (
                     <span className="ml-auto text-[8px] uppercase tracking-widest text-slate-600">Esc clears selection</span>
                 )}
@@ -639,23 +717,24 @@ export default function ResearchPanel() {
                             style={{ width: GUTTER_W, height: scaledH }}
                             aria-hidden="true"
                         >
-                            {bands.map(band => {
-                                // The label does not scale with the canvas; a one-row
-                                // tier zoomed out cannot hold the full name.
-                                const bandH = band.height * scale;
-                                const full = bandH >= 150;
+                            {layout.lanes.map(lane => {
+                                // The label does not scale with the canvas; a short lane
+                                // zoomed out cannot hold the full name.
+                                const laneH = lane.height * scale;
+                                const meta = LANE_LABEL[lane.tree];
+                                const full = laneH >= 110;
                                 return (
                                     <div
-                                        key={band.tier}
-                                        className={`absolute inset-x-0 flex items-center justify-center overflow-hidden border-t ${TIER_STYLE[band.tier].band}`}
-                                        style={{ top: band.top * scale, height: bandH }}
-                                        title={`Tier ${TIER_NUMERALS[band.tier]} · ${TIER_NAMES[band.tier]}`}
+                                        key={lane.tree}
+                                        className="absolute inset-x-0 flex items-center justify-center overflow-hidden border-t border-white/10"
+                                        style={{ top: lane.top * scale, height: laneH }}
+                                        title={meta?.label}
                                     >
                                         <span
-                                            className={`font-display uppercase tracking-[0.3em] text-[9px] whitespace-nowrap ${TIER_STYLE[band.tier].label}`}
+                                            className={`font-display uppercase tracking-[0.3em] text-[9px] whitespace-nowrap ${meta?.color ?? 'text-slate-400'}`}
                                             style={full ? { writingMode: 'vertical-rl', transform: 'rotate(180deg)' } : undefined}
                                         >
-                                            {full ? `${TIER_NUMERALS[band.tier]} · ${TIER_NAMES[band.tier]}` : TIER_NUMERALS[band.tier]}
+                                            {full ? meta?.label : meta?.label.slice(0, 3)}
                                         </span>
                                     </div>
                                 );
@@ -667,11 +746,22 @@ export default function ResearchPanel() {
                                 className="relative"
                                 style={{ width: canvas.w, height: canvas.h, transform: `scale(${scale})`, transformOrigin: '0 0' }}
                             >
-                                {bands.map(band => (
+                                {layout.eras.map(era => (
                                     <div
-                                        key={band.tier}
-                                        className={`absolute inset-x-0 z-0 pointer-events-none border-t ${TIER_STYLE[band.tier].band}`}
-                                        style={{ top: band.top, height: band.height }}
+                                        key={era.tier}
+                                        className={`absolute inset-y-0 z-0 pointer-events-none border-l ${TIER_STYLE[era.tier].band}`}
+                                        style={{ left: era.left, width: era.width }}
+                                    >
+                                        <div className={`px-3 pt-4 font-display uppercase tracking-[0.3em] text-[10px] whitespace-nowrap ${TIER_STYLE[era.tier].label}`}>
+                                            Era {TIER_NUMERALS[era.tier]} · {TIER_NAMES[era.tier]}
+                                        </div>
+                                    </div>
+                                ))}
+                                {layout.lanes.slice(1).map(lane => (
+                                    <div
+                                        key={lane.tree}
+                                        className="absolute inset-x-0 z-0 pointer-events-none border-t border-white/10"
+                                        style={{ top: lane.top }}
                                     />
                                 ))}
 
@@ -699,6 +789,10 @@ export default function ResearchPanel() {
                                             selected={tech.id === selectedId}
                                             emphasis={emphasisFor(tech, state.status)}
                                             fork={tech.mutuallyExclusiveGroup ? { decided: decidedGroups.has(tech.mutuallyExclusiveGroup) } : undefined}
+                                            unlocks={unlocksOf(tech)}
+                                            boost={tech.boost && state.status !== 'unlocked' ? (boosted.has(tech.id) ? 'earned' : 'open') : undefined}
+                                            queuePos={queuePos.get(tech.id)}
+                                            hours={tech.researchCost * (boosted.has(tech.id) ? 0.6 : 1) / SIM_SECONDS_PER_REAL_SECOND}
                                             onSelect={handleNodeSelect}
                                         />
                                     );
@@ -724,6 +818,12 @@ export default function ResearchPanel() {
                     onSelect={handleInspectorSelect}
                     onResearch={handleResearch}
                     onChoosePath={selected?.mutuallyExclusiveGroup ? () => setPathGroup(selected.mutuallyExclusiveGroup!) : undefined}
+                    opens={selected ? unlocksOf(selected) : []}
+                    boostEarned={selected ? boosted.has(selected.id) : false}
+                    path={selectedPath}
+                    queuePos={selected ? queuePos.get(selected.id) : undefined}
+                    queueLength={researchQueue.length}
+                    onQueue={queueResearch}
                 />
             </div>
 

@@ -14,6 +14,7 @@ import { TechEffectType } from './types';
 import { ORDER_TECH_GATES, UNIMPLEMENTED_CAPABILITIES } from './order-gates';
 import { EMERGENT_TRIGGERS, unknownTriggerTechIds } from './emergent-catalog';
 import { BUILDINGS } from '../../data/buildings';
+import * as Deeds from './deed-metrics';
 import { ACTION_DEFINITIONS } from '../actions/registry';
 import './techData'; // ensure the trees are registered before walking them
 
@@ -27,7 +28,10 @@ export interface TechDataIssue {
         | 'unlock_building_ungated'    // named building does not declare the matching techRequired
         | 'building_tech_missing'      // a building's techRequired names a tech that does not exist
         | 'emergent_tech_missing'      // a trigger reveals a tech that does not exist
-        | 'emergent_duplicate_trigger'; // two triggers share an id
+        | 'emergent_duplicate_trigger' // two triggers share an id
+        | 'prerequisite_missing'       // a prerequisite names a tech that does not exist
+        | 'prerequisite_cycle'         // the web loops, so nothing on the loop can ever start
+        | 'boost_unknown_metric';      // a breakthrough reads a ledger metric no deed bumps
     detail: string;
 }
 
@@ -145,6 +149,33 @@ export function validateTechUnlocks(): TechDataIssue[] {
             });
         }
         seenTriggerIds.add(trigger.id);
+    }
+
+    // The web (lib/tech/queue.ts walks it): every prerequisite real, no loops.
+    for (const tech of registry.getAll()) {
+        for (const pre of tech.prerequisites ?? []) {
+            if (!techIds.has(pre)) issues.push({ kind: 'prerequisite_missing', detail: `${tech.id} needs '${pre}', which exists in no tree.` });
+        }
+    }
+    const visit = new Map<string, 'open' | 'done'>();
+    const walk = (id: string, trail: string[]): void => {
+        if (visit.get(id) === 'done') return;
+        if (visit.get(id) === 'open') {
+            issues.push({ kind: 'prerequisite_cycle', detail: `Prerequisite loop: ${[...trail.slice(trail.indexOf(id)), id].join(' -> ')}` });
+            return;
+        }
+        visit.set(id, 'open');
+        for (const pre of registry.get(id)?.prerequisites ?? []) walk(pre, [...trail, id]);
+        visit.set(id, 'done');
+    };
+    for (const id of techIds) walk(id, []);
+
+    // A breakthrough on a metric nothing bumps can never fire.
+    const deedMetrics = new Set<string>(Object.values(Deeds).filter(v => typeof v === 'string') as string[]);
+    for (const tech of registry.getAll()) {
+        if (tech.boost && !deedMetrics.has(tech.boost.metric)) {
+            issues.push({ kind: 'boost_unknown_metric', detail: `${tech.id} breakthrough reads '${tech.boost.metric}', which is not a deed metric.` });
+        }
     }
 
     return issues;

@@ -148,6 +148,12 @@ export interface Tech {
     researchCost: number; // base hours to research
     seasonScoreTags?: SeasonScoreCategory[];
     mutuallyExclusiveGroup?: string; // group ID for locks (e.g., 'military_t2_path')
+    /**
+     * A breakthrough: doing the thing in the world pays part of the research
+     * (lib/tech/boosts.ts). Fires once the faction's history-ledger `metric`
+     * (deed-metrics.ts) reaches `count`.
+     */
+    boost?: TechBoost;
     position?: { x: number; y: number };
     unlockFlags?: string[]; // hooks for backend mechanics
     
@@ -166,6 +172,13 @@ export interface Tech {
     intent?: Intent;
     generationTags?: GenerationTag[];
     domain?: Domain;
+}
+
+export interface TechBoost {
+    metric: string;
+    count: number;
+    /** Imperative, as the player reads it: "Found a colony". */
+    text: string;
 }
 
 export interface ResearchSlot {
@@ -232,6 +245,16 @@ export interface PlayerTechState {
      * original research. On completion these unlock with adaptation debt.
      */
     assimilating?: string[];
+
+    // ── Research queue and breakthroughs ─────────────────────────────────────
+
+    /**
+     * Techs the player wants next, in order (lib/tech/queue.ts). The worker
+     * starts the first one it can whenever a slot is free.
+     */
+    researchQueue?: string[];
+    /** Techs whose breakthrough has fired (lib/tech/boosts.ts). Never removed. */
+    boostedTechIds?: string[];
 }
 
 export interface GameStateContext {

@@ -1,9 +1,12 @@
 "use client";
 
 import React, { useState } from 'react';
-import { Check, X, AlertTriangle, Clock, Sparkles, MousePointerClick, ArrowUpRight, Ban, Signpost, Hourglass } from 'lucide-react';
+import { Check, X, AlertTriangle, Clock, Sparkles, MousePointerClick, ArrowUpRight, Ban, Signpost, Hourglass, Route, ListPlus } from 'lucide-react';
 import type { Tech, TechEffect } from '@/lib/tech/types';
-import { STATUS_META, type TechNodeStatus } from './TechNode';
+import type { TechUnlock } from '@/lib/tech/unlocks';
+import type { ResearchPath } from '@/lib/tech/queue';
+import { BOOST_SHARE } from '@/lib/tech/engine';
+import { STATUS_META, UNLOCK_ICON, type TechNodeStatus } from './TechNode';
 import { TIER_NAMES, TIER_NUMERALS } from './layout';
 import { forkLabel, type Fork, type ForkCost } from '@/lib/tech/forks';
 
@@ -44,6 +47,17 @@ interface TechInspectorProps {
     forkInfo?: InspectorForkInfo | null;
     /** Opens the Pick-a-path sheet for the selected tech's fork. */
     onChoosePath?: () => void;
+    /** Buildings, ships, orders it opens (lib/tech/unlocks.ts). */
+    opens?: TechUnlock[];
+    /** Its breakthrough has fired. */
+    boostEarned?: boolean;
+    /** The road the research queue would take to it (lib/tech/queue.ts). */
+    path?: ResearchPath | null;
+    /** 1-based place in the queue, if queued. */
+    queuePos?: number;
+    queueLength?: number;
+    /** Queue the road to techId; append keeps the current queue in front. */
+    onQueue?: (techId: string, append?: boolean) => void;
 }
 
 const humanize = (s: string) => s.replace(/_/g, ' ');
@@ -99,6 +113,12 @@ export default function TechInspector({
     onResearch,
     forkInfo,
     onChoosePath,
+    opens = [],
+    boostEarned = false,
+    path,
+    queuePos,
+    queueLength = 0,
+    onQueue,
 }: TechInspectorProps) {
     // A fork option takes two clicks: the first shows the price, the second
     // commits. The panel is keyed by tech, so this resets on every selection.
@@ -203,6 +223,37 @@ export default function TechInspector({
                     </section>
                 )}
 
+                {opens.length > 0 && (
+                    <section>
+                        <SectionHeading>Opens</SectionHeading>
+                        <ul className="space-y-1">
+                            {opens.map(u => {
+                                const { icon: Icon, tint, label } = UNLOCK_ICON[u.kind];
+                                return (
+                                    <li key={`${u.kind}-${u.id}`} className="flex items-center gap-2 text-[10px] text-slate-200">
+                                        <span className={`inline-flex items-center justify-center w-5 h-5 rounded border ${tint}`}><Icon size={11} /></span>
+                                        <span className="flex-1 truncate">{u.name}</span>
+                                        <span className="text-[8px] uppercase tracking-widest text-slate-500">{label}</span>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </section>
+                )}
+
+                {tech.boost && status !== 'unlocked' && (
+                    <section className={`rounded border p-2.5 ${boostEarned ? 'border-yellow-300/50 bg-yellow-500/10' : 'border-yellow-600/30 bg-yellow-950/10'}`}>
+                        <h3 className="flex items-center gap-1.5 text-[8px] font-display text-yellow-300 uppercase tracking-[0.25em] mb-1">
+                            <Sparkles size={11} /> Breakthrough {boostEarned ? '· earned' : ''}
+                        </h3>
+                        <p className="text-[10px] text-yellow-50/80 leading-relaxed">
+                            {boostEarned
+                                ? `Already earned: ${Math.round(BOOST_SHARE * 100)}% of this research is paid.`
+                                : <>{tech.boost.text} and {Math.round(BOOST_SHARE * 100)}% of this research is paid at once, before or after you start it.</>}
+                        </p>
+                    </section>
+                )}
+
                 <section>
                     <SectionHeading>Prerequisites</SectionHeading>
                     {prerequisites.length === 0 ? (
@@ -219,7 +270,7 @@ export default function TechInspector({
                 </section>
 
                 <section>
-                    <SectionHeading>Unlocks</SectionHeading>
+                    <SectionHeading>Leads to</SectionHeading>
                     {unlocks.length === 0 ? (
                         <p className="text-[10px] text-slate-600 italic">Nothing further depends on this.</p>
                     ) : (
@@ -408,6 +459,49 @@ export default function TechInspector({
                         {forkInfo?.cost && action.enabled ? (onChoosePath ? 'Pick a path…' : 'Choose this path…') : action.label}
                     </button>
                 )}
+                {onQueue && queuePos !== undefined && (
+                    <p className="mt-2 flex items-center gap-1.5 text-[10px] text-indigo-200">
+                        <Route size={11} /> Queued: number {queuePos} of {queueLength}.
+                    </p>
+                )}
+                {onQueue && path && !path.error && path.ids.length > 0 && queuePos === undefined
+                    && (status === 'unavailable' || status === 'held' || (status === 'available' && slotsFull)) && (() => {
+                    const fork = path.ids.map(id => byId.get(id)).find(t => t?.mutuallyExclusiveGroup);
+                    return (
+                        <div className="mt-2 space-y-1.5">
+                            <div className="flex gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => onQueue(tech.id)}
+                                    title={path.ids.map(id => byId.get(id)?.name ?? id).join(' → ')}
+                                    className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded border border-indigo-400/50 bg-indigo-500/10 text-[9px] font-display uppercase tracking-[0.18em] text-indigo-100 hover:bg-indigo-500/20"
+                                >
+                                    <Route size={11} /> Research path · {path.ids.length}
+                                </button>
+                                {queueLength > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => onQueue(tech.id, true)}
+                                        title="Add the road to the end of the queue"
+                                        className="px-2.5 rounded border border-white/10 text-slate-300 hover:bg-white/5"
+                                        aria-label="Add to the end of the queue"
+                                    >
+                                        <ListPlus size={13} />
+                                    </button>
+                                )}
+                            </div>
+                            <p className="text-[9px] text-slate-500 leading-snug">
+                                Queues {path.ids.length === 1 ? 'it' : `the ${path.ids.length} technologies on the way`}; your labs start each one as a slot comes free.
+                                {queueLength > 0 && ' Replaces the current queue.'}
+                            </p>
+                            {fork && (
+                                <p className="text-[9px] text-amber-300/90 leading-snug">
+                                    The road starts a fork of no return: {fork.name}. Its rivals close when it begins.
+                                </p>
+                            )}
+                        </div>
+                    );
+                })()}
                 {replacesCouncil && status === 'available' && (
                     <p className="mt-2 text-[10px] text-slate-400 leading-snug">
                         Your research council started <span className="text-slate-200">{replacesCouncil}</span>. Starting this

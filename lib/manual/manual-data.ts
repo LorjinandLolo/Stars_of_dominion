@@ -289,8 +289,22 @@ export const MANUAL_DATA: ManualSection[] = [
         id: 'research',
         title: 'Research',
         icon: 'Atom',
-        introduction: 'Five technology trees: espionage, military, economy, diplomacy and infrastructure, about forty technologies each, in four tiers.',
+        introduction: 'One technology tree, read left to right through four eras, with a lane each for infrastructure, economy, military, diplomacy and espionage. It starts from six roots (food, power, mining, fleet formations, diplomatic channels, recon drones) and the lanes feed each other: trade needs diplomacy, bombardment needs targeting, spies need recon.',
         subsections: [
+            {
+                id: 'web',
+                title: 'Research paths, unlocks and breakthroughs',
+                blocks: [
+                    {
+                        type: 'bullet_list',
+                        content: [
+                            'Research path: select any technology, however far away, and the panel queues every step on the road to it. Your labs start each one as a slot comes free. The queue bar shows the order; Clear empties it.',
+                            'Icons on a card show what it opens: a building, a hull or ship module, an order. Twelve buildings (the Heavy Industry Complex, Tank Foundry, Airbase, Media Network and others) wait on their technology.',
+                            'A gold spark is a breakthrough. Do the deed it names (found a colony, sign a treaty, commission warships) and 40% of that research is paid at once, whether it is underway or not started yet.',
+                        ],
+                    },
+                ],
+            },
             {
                 id: 'slots',
                 title: 'Projects and speed',
@@ -312,7 +326,7 @@ export const MANUAL_DATA: ManualSection[] = [
                 blocks: [
                     {
                         type: 'paragraph',
-                        content: 'Every tree splits twice, at tier II and at tier IV, into two or three options. You can only ever have one. The moment you START an option, the others close for the season, and so does every technology that needs them. A tree\'s forks stay shut until you have researched all of its tier I, so nothing you do in your first days is permanent. Fork options carry an amber Fork badge and hang from a dashed amber rail; once a fork opens, Pick a path (the Forks bar, or the button on a fork card) lays every option side by side with what it leads to and what it closes, and asks you to confirm.',
+                        content: 'Every lane splits twice, in era II and era IV, into two or three options. You can only ever have one. The moment you START an option, the others close for the season, and so does every technology that needs them. A tree\'s forks stay shut until you have researched all of its tier I, so nothing you do in your first days is permanent. Fork options carry an amber Fork badge and hang from a dashed amber rail; once a fork opens, Pick a path (the Forks bar, or the button on a fork card) lays every option side by side with what it leads to and what it closes, and asks you to confirm.',
                     },
                     {
                         type: 'strategy_tip',

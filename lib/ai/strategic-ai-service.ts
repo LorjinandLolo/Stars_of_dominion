@@ -166,15 +166,10 @@ export class StrategicAIService {
             .filter(t => !(opts.avoidForks && t.mutuallyExclusiveGroup))
             .sort((a, b) => (a.tier - b.tier) || a.id.localeCompare(b.id));
 
-        for (const tech of candidates.slice(0, 12)) {
-            try {
-                const newState = TechEngine.assignResearch(techState, emptySlot.slotId, tech.id, world.nowSeconds);
-                world.tech.set(factionId, newState);
-                return;
-            } catch {
-                // prerequisites unmet — try the next one
-            }
-        }
+        // Every candidate, not the first dozen: in a prerequisite web the
+        // lowest-tier leftovers can all wait on something further down the list.
+        const next = candidates.find(t => TechEngine.researchBlocker(techState!, t) === null);
+        if (next) world.tech.set(factionId, TechEngine.assignResearch(techState, emptySlot.slotId, next.id, world.nowSeconds));
     }
 
     /**

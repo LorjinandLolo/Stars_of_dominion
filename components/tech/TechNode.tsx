@@ -1,7 +1,8 @@
 "use client";
 
 import React from 'react';
-import { Lock, CheckCircle2, FlaskConical, Circle, CircleDashed, Loader2, Ban, Signpost, Hourglass } from 'lucide-react';
+import { Lock, CheckCircle2, FlaskConical, Circle, CircleDashed, Loader2, Ban, Signpost, Hourglass, Building2, Rocket, Crosshair, ScrollText, KeyRound, Sparkles, type LucideIcon } from 'lucide-react';
+import type { TechUnlock, UnlockKind } from '@/lib/tech/unlocks';
 import type { Tech } from '@/lib/tech/types';
 import type { Rect } from './layout';
 
@@ -96,6 +97,25 @@ export const STATUS_ORDER: TechNodeStatus[] = ['available', 'researching', 'unlo
 
 const DIM_OPACITY = 0.35;
 
+/** One icon per kind of thing a tech opens, shared with the inspector. */
+export const UNLOCK_ICON: Record<UnlockKind, { icon: LucideIcon; tint: string; label: string }> = {
+    building: { icon: Building2, tint: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10', label: 'Building' },
+    hull: { icon: Rocket, tint: 'text-sky-300 border-sky-400/40 bg-sky-500/10', label: 'Hull' },
+    module: { icon: Crosshair, tint: 'text-sky-300 border-sky-400/40 bg-sky-500/10', label: 'Ship module' },
+    order: { icon: ScrollText, tint: 'text-violet-300 border-violet-400/40 bg-violet-500/10', label: 'Order' },
+    capability: { icon: KeyRound, tint: 'text-violet-300 border-violet-400/40 bg-violet-500/10', label: 'Capability' },
+    slot: { icon: FlaskConical, tint: 'text-indigo-300 border-indigo-400/40 bg-indigo-500/10', label: 'Research slot' },
+};
+
+/** Lane colour per domain: a thin bar on the card's left edge. */
+const TREE_BAR: Record<string, string> = {
+    infrastructure: 'bg-amber-400/70',
+    economy: 'bg-green-400/70',
+    military: 'bg-red-400/70',
+    diplomacy: 'bg-blue-400/70',
+    espionage: 'bg-violet-400/70',
+};
+
 function StatusIcon({ status }: { status: TechNodeStatus }) {
     switch (status) {
         case 'unlocked': return <CheckCircle2 size={13} className="text-indigo-300 shrink-0" />;
@@ -118,6 +138,14 @@ interface TechNodeProps {
     emphasis: TechNodeEmphasis;
     /** Set on a fork option: an amber badge, so the choice is visible on the map. */
     fork?: { decided: boolean };
+    /** What it opens (lib/tech/unlocks.ts), drawn as icons. */
+    unlocks?: TechUnlock[];
+    /** A breakthrough on this tech: still to earn, or earned. */
+    boost?: 'open' | 'earned';
+    /** 1-based place in the research queue. */
+    queuePos?: number;
+    /** Real hours the research takes, for the card's corner. */
+    hours?: number;
     onSelect: (techId: string) => void;
 }
 
@@ -129,6 +157,10 @@ export default function TechNode({
     selected,
     emphasis,
     fork,
+    unlocks = [],
+    boost,
+    queuePos,
+    hours,
     onSelect,
 }: TechNodeProps) {
     const meta = STATUS_META[status];
@@ -143,7 +175,7 @@ export default function TechNode({
             type="button"
             data-tech-id={tech.id}
             aria-pressed={selected}
-            aria-label={`${tech.name}, tier ${tech.tier}, ${meta.label}`}
+            aria-label={`${tech.name}, tier ${tech.tier}, ${meta.label}${queuePos ? `, queued ${queuePos}` : ''}`}
             onClick={() => onSelect(tech.id)}
             className={`
                 absolute text-left rounded-lg border-2 overflow-hidden select-none cursor-pointer
@@ -162,31 +194,51 @@ export default function TechNode({
                 outlineOffset: 2,
             }}
         >
-            <div className="flex h-full flex-col justify-between p-2.5">
-                <div className="flex items-start gap-2">
+            <span className={`absolute left-0 inset-y-0 w-1 ${TREE_BAR[tech.tree] ?? 'bg-slate-500'}`} aria-hidden="true" />
+            <div className="flex h-full flex-col justify-between py-2 pl-3 pr-2">
+                <div className="flex items-start gap-1.5">
                     <h3 className={`flex-1 text-[10px] font-display uppercase tracking-wider leading-tight line-clamp-2 ${meta.title}`}>
                         {tech.name}
                     </h3>
+                    {queuePos !== undefined && (
+                        <span className="shrink-0 min-w-[16px] h-4 px-1 rounded-full bg-indigo-500 text-white text-[9px] font-mono leading-4 text-center" title={`Queued: ${queuePos}`}>
+                            {queuePos}
+                        </span>
+                    )}
                     <StatusIcon status={status} />
                 </div>
 
-                <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="shrink-0 text-[8px] font-mono px-1 rounded border border-white/10 bg-black/30 text-slate-300">
-                        T{tech.tier}
-                    </span>
-                    {tech.branch && (
-                        <span className="truncate text-[8px] font-mono lowercase px-1 rounded bg-white/5 text-slate-400">
-                            {tech.branch.replace(/_/g, ' ')}
+                <div className="flex items-center gap-1 min-w-0">
+                    {unlocks.slice(0, 4).map(u => {
+                        const { icon: Icon, tint } = UNLOCK_ICON[u.kind];
+                        return (
+                            <span key={`${u.kind}-${u.id}`} className={`shrink-0 inline-flex items-center justify-center w-5 h-5 rounded border ${tint}`} title={`${UNLOCK_ICON[u.kind].label}: ${u.name}`}>
+                                <Icon size={11} />
+                            </span>
+                        );
+                    })}
+                    {unlocks.length > 4 && <span className="text-[8px] text-slate-500">+{unlocks.length - 4}</span>}
+                    {boost && (
+                        <span
+                            className={`shrink-0 inline-flex items-center justify-center w-5 h-5 rounded border ${boost === 'earned' ? 'border-yellow-300/80 bg-yellow-400/25 text-yellow-200' : 'border-yellow-500/30 text-yellow-600/80'}`}
+                            title={boost === 'earned' ? `Breakthrough earned: ${tech.boost?.text}` : `Breakthrough: ${tech.boost?.text}`}
+                        >
+                            <Sparkles size={11} />
                         </span>
                     )}
                     {fork && (
                         <span
-                            className={`ml-auto shrink-0 inline-flex items-center gap-0.5 text-[8px] font-display uppercase tracking-wider px-1 rounded border ${
+                            className={`shrink-0 inline-flex items-center gap-0.5 text-[8px] font-display uppercase tracking-wider px-1 rounded border ${
                                 fork.decided ? 'border-white/10 text-slate-500' : 'border-amber-400/60 bg-amber-500/15 text-amber-300'
                             }`}
                             title={fork.decided ? 'Fork already decided' : 'Fork: choose one — permanent'}
                         >
                             <Signpost size={9} /> Fork
+                        </span>
+                    )}
+                    {hours !== undefined && status !== 'unlocked' && (
+                        <span className="ml-auto shrink-0 text-[8px] font-mono text-slate-500" title="Research time at your current pace">
+                            {hours < 1 ? '<1h' : `${Math.round(hours)}h`}
                         </span>
                     )}
                 </div>

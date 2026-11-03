@@ -91,7 +91,9 @@ import { StrategicAIService } from '../ai/strategic-ai-service';
 import { DefeatManager } from '../defeat/manager';
 import { tickTitles, latchDefeatStatus } from '../titles/title-service';
 import { tickSeasonModifiers } from '../seasons/season-service';
-import { registry as techRegistry, applyUnlock, ticksForTech } from '../tech/engine';
+import { registry as techRegistry, applyUnlock, ticksForTech, BOOST_SHARE } from '../tech/engine';
+import { checkBoosts } from '../tech/boosts';
+import { fillSlotsFromQueue } from '../tech/queue';
 import { CRASH_SPEED } from '../tech/crash-program';
 import { getTechModifier } from '../tech/modifiers';
 import { tickFactionTraits } from '../factions/traits-service';
@@ -428,6 +430,22 @@ function step4_research(world: ReturnType<typeof getGameWorldState>) {
             const legacyTechMult = ((world as any).legacyPrestigeBonuses?.get?.(factionId) as Record<string, number> | undefined)?.tech_mult;
             if (legacyTechMult && legacyTechMult > 0) researchSpeed *= legacyTechMult;
 
+            // Breakthroughs first, so one earned this tick counts toward it.
+            for (const tech of checkBoosts(world as any, factionId, techState)) {
+                fireNotification({
+                    id: `research-boost-${factionId}-${tech.id}`,
+                    factionId,
+                    category: 'research',
+                    priority: 'normal',
+                    title: 'Breakthrough',
+                    body: `${tech.boost!.text}: "${tech.name}" is ${Math.round(BOOST_SHARE * 100)}% researched${techState.activeSlots.some(s => s.techId === tech.id) ? '' : ' the moment you start it'}.`,
+                    createdAt: new Date().toISOString(),
+                    read: false,
+                    linkToTab: 'tech',
+                    payload: { techId: tech.id },
+                });
+            }
+
             for (const slot of techState.activeSlots) {
                 if (slot.status !== 'researching') continue;
 
@@ -491,6 +509,9 @@ function step4_research(world: ReturnType<typeof getGameWorldState>) {
                     });
                 }
             }
+
+            // The queue takes the slots that just came free.
+            fillSlotsFromQueue(techState, world.nowSeconds);
         }
     } catch (e) {
         console.error('[TickProcessor] step4_research failed:', e);

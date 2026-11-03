@@ -615,6 +615,12 @@ export interface TechState {
     activeSlots?: ResearchSlot[];
     maxSlots?: number;
     globalModifiers?: Record<string, number>;
+    /** lib/tech/queue.ts: what the labs take up next, in order. */
+    researchQueue?: string[];
+    /** lib/tech/boosts.ts: techs whose breakthrough has fired. */
+    boostedTechIds?: string[];
+    /** Reveals that waived prerequisites (lib/tech/emergent-service.ts). */
+    emergentWaivedPrereqs?: Record<string, string[]>;
     hardLocks: { domain: string; tier: number }[];
     activeEffects: any[];
     burnedCosts: any[];

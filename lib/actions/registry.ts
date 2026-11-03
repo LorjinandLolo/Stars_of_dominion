@@ -181,6 +181,19 @@ export const ACTION_DEFINITIONS: Record<PlayerActionId, ActionSchema> = {
     params: { techId: "id" },
     cost: {}
   },
+  // lib/tech/queue.ts: the road to techId, started as slots come free.
+  TECH_QUEUE_RESEARCH: {
+    id: "TECH_QUEUE_RESEARCH",
+    category: "research",
+    params: { techId: "id" },
+    cost: {}
+  },
+  TECH_CLEAR_QUEUE: {
+    id: "TECH_CLEAR_QUEUE",
+    category: "research",
+    params: {},
+    cost: {}
+  },
   MIL_SET_RESERVE: {
     id: "MIL_SET_RESERVE",
     category: "military",

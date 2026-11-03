@@ -37,6 +37,9 @@ export const registry = new TechRegistry();
 
 // --- SHARED UNLOCK PATH ---
 
+/** Share of a tech's research a breakthrough pays (lib/tech/boosts.ts). */
+export const BOOST_SHARE = 0.4;
+
 /**
  * Convert a tech's `researchCost` (base hours) into whole strategic ticks.
  * The worker counts progress in ticks, the catalog is authored in hours; this
@@ -191,6 +194,8 @@ export class TechEngine {
         slot.ticksCompleted = 0;
         // A tech the faction's own conduct revealed runs as a crash programme.
         slot.ticksRequired = ticksForTech(tech, newState.emergentDiscounts?.[techId] ?? 1);
+        // A breakthrough that fired before research began is banked here.
+        if (newState.boostedTechIds?.includes(techId)) slot.ticksCompleted = slot.ticksRequired * BOOST_SHARE;
 
         // A fork is decided when research STARTS, not when it ends: research
         // cannot be cancelled, so this is the real point of no return, and the
@@ -238,9 +243,19 @@ export class TechEngine {
         return newState;
     }
 
+    /** Why `tech` cannot be started now, or null if it can. Never throws. */
+    static researchBlocker(state: PlayerTechState, tech: Tech): string | null {
+        try {
+            this.validateAvailability(state, tech);
+            return null;
+        } catch (e: any) {
+            return e?.message ?? 'Unavailable';
+        }
+    }
+
     private static validateAvailability(state: PlayerTechState, tech: Tech) {
-        if (state.unlockedTechIds.includes(tech.id)) throw new Error("Already researched");
-        if (state.lockedTechIds.includes(tech.id)) throw new Error("Technology is mutually exclusive with an existing choice");
+        if ((state.unlockedTechIds ?? []).includes(tech.id)) throw new Error("Already researched");
+        if ((state.lockedTechIds ?? []).includes(tech.id)) throw new Error("Technology is mutually exclusive with an existing choice");
 
         // Dedicated emergent techs have no place in the tree — they exist only
         // once a faction's own history has revealed them. Catalog techs that an

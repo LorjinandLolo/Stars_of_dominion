@@ -128,6 +128,8 @@ function main() {
     const R = 'research-faction';
     const rWorld: any = { tech: new Map() };
     let rState = TechEngine.initPlayerState(R);
+    // Orbital Bombardment I sits two steps into the military web.
+    for (const pre of ['mil_t1_1', 'inf_t1_1', 'mil_t1_2', 'mil_t1_5']) applyUnlock(rState, pre);
     rState = TechEngine.assignResearch(rState, 'slot-1', BOMBARD, 0);
     rWorld.tech.set(R, rState);
     check('flag absent while still researching', !hasTechFlag(rWorld, R, 'ENABLE_ORBITAL_BOMBARDMENT'));

@@ -27,8 +27,8 @@ export const PANEL_TIPS: readonly PanelTip[] = [
         manual: 'research',
         title: 'Research',
         lines: [
-            'Pick one technology and it runs on its own for a few hours. The card at the top names a good first project; press Start.',
-            "Five trees, one slot to begin with. Finish a tree's tier I first: its forks stay shut until then, so nothing you do early is permanent.",
+            'One tree, read left to right through four eras. Pick any technology, even a far one: Research path queues every step on the way and your labs work through it.',
+            'Icons on a card show what it opens: buildings, ships, orders. A gold spark is a breakthrough: do the deed it names and part of the research is paid.',
             'Amber Fork cards are the only permanent choices. When one opens, Pick a path shows every option side by side, and what each one closes, before you commit.',
         ],
     },
