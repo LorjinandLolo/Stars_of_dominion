@@ -619,6 +619,9 @@ export interface TechState {
     researchQueue?: string[];
     /** lib/tech/boosts.ts: techs whose breakthrough has fired. */
     boostedTechIds?: string[];
+    /** lib/tech/reform.ts: reforms made this season, and research banked by them, per fork group. */
+    doctrineReforms?: Record<string, number>;
+    reformCredit?: Record<string, number>;
     /** Reveals that waived prerequisites (lib/tech/emergent-service.ts). */
     emergentWaivedPrereqs?: Record<string, string[]>;
     hardLocks: { domain: string; tier: number }[];

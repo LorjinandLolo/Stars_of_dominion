@@ -42,6 +42,8 @@ export type ChronicleEventType =
     | 'leader_died'
     | 'coup_attempted'
     | 'government_changed'
+    // lib/tech/reform.ts: an empire abandons a doctrine. facts.from, facts.lane.
+    | 'doctrine_reformed'
     | 'secession_declared'
     | 'civil_war_started'
     // A person takes the helm of a breakaway state (casual-play Item 7).

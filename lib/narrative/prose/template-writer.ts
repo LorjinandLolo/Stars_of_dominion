@@ -251,6 +251,17 @@ function draftFor(req: NarrationRequest, actor: string): Draft {
                 tone: 'grave',
             };
 
+        case 'doctrine_reformed':
+            return {
+                headline: `${actor} abandons ${str(e, 'from', 'its doctrine')}`,
+                body: `${actor} has formally abandoned ${str(e, 'from', 'the doctrine it chose')} in ${str(e, 'lane', 'its strategy')}, writing off years of work. ${pick([
+                    'Officers who built their careers on the old line were seen leaving the ministry with their boxes.',
+                    'The government calls it a correction. Its critics call it an admission.',
+                    'Rival staffs are already redrawing their estimates of what it will become instead.',
+                ], e.id)}`,
+                tone: 'grave',
+            };
+
         case 'secession_declared':
             return {
                 headline: `${str(e, 'crisisName', 'Independence crisis')}: ${num(e, 'worlds') ?? 'several'} worlds demand independence from ${actor}`,

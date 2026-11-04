@@ -10,13 +10,30 @@
 // and commits only after a second, explicit click. Opened from the Forks bar
 // and from a fork card's button. Pure view over what the Research panel
 // already knows; the order is the panel's own handleResearch.
+//
+// A decided fork can be abandoned here once per season (Doctrinal Reform,
+// lib/tech/reform.ts): the sheet names what it costs and what is lost, and
+// asks twice.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Signpost, Hourglass, Check, Ban, ArrowRight, Clock, AlertTriangle } from 'lucide-react';
+import { X, Signpost, Hourglass, Check, Ban, ArrowRight, Clock, AlertTriangle, RotateCcw } from 'lucide-react';
 import type { Tech } from '@/lib/tech/types';
 import { closedTechIds, descendantsOf, forkCost, forkLabel, forkReadiness, type Fork } from '@/lib/tech/forks';
 import { SIM_SECONDS_PER_REAL_SECOND } from '@/lib/time/time-config';
+import { REFORM_COHESION_SHOCK, REFORM_CREDIT_SHARE, type ReformPlan } from '@/lib/tech/reform';
 import type { TechNodeStatus } from './TechNode';
+
+/** What the panel knows about reforming this fork. */
+export interface ReformInfo {
+    plan?: ReformPlan;
+    /** Why it cannot be reformed now. */
+    error?: string;
+    /** Political capital it costs, and what the government holds. */
+    price: number;
+    held: number;
+    /** Research banked by an earlier reform of this fork, in hours. */
+    creditHours: number;
+}
 
 interface PathSheetProps {
     fork: Fork;
@@ -32,6 +49,8 @@ interface PathSheetProps {
     onCommit: (techId: string) => void;
     onShow: (techId: string) => void;
     onClose: () => void;
+    reform?: ReformInfo;
+    onReform?: () => void;
 }
 
 /** Real hours a project takes with nothing speeding it up, rounded for people. */
@@ -45,9 +64,10 @@ function realHours(simHours: number): string {
 const LEADS_NAMED = 3;
 
 export default function PathSheet({
-    fork, allTechs, unlockedIds, lockedIds, chosen, statusOf, slotsFull, busy, error, onCommit, onShow, onClose,
+    fork, allTechs, unlockedIds, lockedIds, chosen, statusOf, slotsFull, busy, error, onCommit, onShow, onClose, reform, onReform,
 }: PathSheetProps) {
     const [confirming, setConfirming] = useState<string | null>(null);
+    const [confirmingReform, setConfirmingReform] = useState(false);
 
     // Esc closes the sheet first; the panel's selection handler must not also fire.
     useEffect(() => {
@@ -98,7 +118,7 @@ export default function PathSheet({
                         </h2>
                         <p className="text-[11px] text-slate-400 mt-1 max-w-2xl leading-relaxed">
                             {chosen
-                                ? 'This fork is decided for the season. The paths you did not take, and everything that needs them, stay closed.'
+                                ? 'This fork is decided. The paths you did not take, and everything that needs them, stay closed unless you reform the doctrine below.'
                                 : 'You can only ever hold one of these. Starting one closes the others for the season, and every technology that needs them. Read them side by side, then choose.'}
                         </p>
                     </div>
@@ -228,6 +248,67 @@ export default function PathSheet({
                                 Commit to {confirmingOpt.tech.name}
                             </button>
                         </div>
+                    </div>
+                )}
+
+                {/* Research a reform banked, waiting for whichever path comes next. */}
+                {!chosen && reform && reform.creditHours > 0 && (
+                    <p className="mx-5 mb-4 text-[11px] text-indigo-200">
+                        <RotateCcw size={11} className="inline mr-1" />
+                        {reform.creditHours}h of research from your reform carries into whichever path you start.
+                    </p>
+                )}
+
+                {/* Doctrinal Reform: abandon the chosen path (lib/tech/reform.ts). */}
+                {chosen && reform && onReform && (
+                    <div className="mx-5 mb-5 rounded-xl border border-red-500/30 bg-red-950/20 p-4 space-y-2">
+                        <h3 className="flex items-center gap-1.5 text-[10px] font-display uppercase tracking-[0.2em] text-red-200">
+                            <RotateCcw size={12} /> Change course · Doctrinal Reform
+                        </h3>
+                        {reform.plan ? (
+                            <>
+                                <p className="text-[11px] text-slate-300 leading-relaxed">
+                                    Abandon <strong className="text-white">{reform.plan.from.name}</strong>. You lose{' '}
+                                    {reform.plan.lost.length === 1 ? 'it' : `it and ${reform.plan.lost.length - 1} technolog${reform.plan.lost.length === 2 ? 'y' : 'ies'} built on it`}
+                                    {' '}({reform.plan.lost.map(t => t.name).join(', ')}); buildings already standing stay. The other paths reopen,
+                                    and {reform.plan.from.name} stays shut for the season.
+                                </p>
+                                <ul className="text-[11px] text-slate-400 space-y-0.5">
+                                    <li>Costs <span className={reform.held < reform.price ? 'text-red-300' : 'text-slate-100'}>{reform.price} political capital</span> (you hold {Math.floor(reform.held)}).</li>
+                                    <li>Every world loses {REFORM_COHESION_SHOCK} cohesion: the old doctrine&apos;s people resist.</li>
+                                    <li>{Math.round(REFORM_CREDIT_SHARE * 100)}% of the lost research ({reform.plan.creditHours}h) carries into the path you choose next.</li>
+                                    <li>Once per lane per season. The press will report it.</li>
+                                </ul>
+                                {confirmingReform ? (
+                                    <div className="flex gap-2 justify-end pt-1">
+                                        <button type="button" onClick={() => setConfirmingReform(false)} className="px-4 py-2 rounded-lg text-[10px] font-display uppercase tracking-[0.2em] border border-white/10 text-slate-300 hover:bg-white/5">
+                                            Keep it
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => { setConfirmingReform(false); onReform(); }}
+                                            className="px-4 py-2 rounded-lg text-[10px] font-display uppercase tracking-[0.2em] border border-red-400/80 bg-red-500/25 text-red-50 hover:bg-red-500/35"
+                                        >
+                                            Abandon {reform.plan.from.name}
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="flex justify-end pt-1">
+                                        <button
+                                            type="button"
+                                            disabled={reform.held < reform.price}
+                                            onClick={() => setConfirmingReform(true)}
+                                            className="px-4 py-2 rounded-lg text-[10px] font-display uppercase tracking-[0.2em] border border-red-400/50 text-red-100 hover:bg-red-500/15 disabled:opacity-40 disabled:cursor-not-allowed"
+                                        >
+                                            {reform.held < reform.price ? 'Not enough political capital' : 'Reform this doctrine…'}
+                                        </button>
+                                    </div>
+                                )}
+                            </>
+                        ) : (
+                            <p className="text-[11px] text-slate-400">{reform.error}</p>
+                        )}
                     </div>
                 )}
 

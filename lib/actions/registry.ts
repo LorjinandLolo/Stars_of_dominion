@@ -194,6 +194,14 @@ export const ACTION_DEFINITIONS: Record<PlayerActionId, ActionSchema> = {
     params: {},
     cost: {}
   },
+  // lib/tech/reform.ts: abandon a fork's chosen path. Political capital is
+  // charged by executeOrder (POLITICAL_CAPITAL_COSTS), cohesion by the handler.
+  TECH_DOCTRINAL_REFORM: {
+    id: "TECH_DOCTRINAL_REFORM",
+    category: "research",
+    params: { group: "id" },
+    cost: {}
+  },
   MIL_SET_RESERVE: {
     id: "MIL_SET_RESERVE",
     category: "military",

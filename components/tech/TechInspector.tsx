@@ -352,8 +352,13 @@ export default function TechInspector({
                                 <Signpost size={11} /> Your choice · {forkLabel(forkInfo.fork)}
                             </h3>
                             <p className="text-[10px] text-indigo-100/80 leading-relaxed">
-                                You committed to this path. The other options at this fork are closed for the season.
+                                You committed to this path. The other options at this fork are closed, unless you reform the doctrine.
                             </p>
+                            {onChoosePath && (
+                                <button type="button" onClick={onChoosePath} className="mt-2 w-full py-1.5 rounded border border-indigo-400/40 text-[9px] font-display uppercase tracking-[0.2em] text-indigo-200 hover:bg-indigo-500/10">
+                                    Change course…
+                                </button>
+                            )}
                         </section>
                     ) : (
                         <section className="rounded border border-red-900/40 bg-red-950/20 p-2.5">

@@ -196,6 +196,13 @@ export class TechEngine {
         slot.ticksRequired = ticksForTech(tech, newState.emergentDiscounts?.[techId] ?? 1);
         // A breakthrough that fired before research began is banked here.
         if (newState.boostedTechIds?.includes(techId)) slot.ticksCompleted = slot.ticksRequired * BOOST_SHARE;
+        // Research banked by a doctrinal reform (lib/tech/reform.ts) goes into the new path.
+        const group = tech.mutuallyExclusiveGroup;
+        const credit = group ? newState.reformCredit?.[group] ?? 0 : 0;
+        if (group && credit > 0) {
+            slot.ticksCompleted = Math.min(slot.ticksRequired, slot.ticksCompleted + credit / TICK_INTERVAL_HOURS);
+            newState.reformCredit = { ...newState.reformCredit, [group]: 0 };
+        }
 
         // A fork is decided when research STARTS, not when it ends: research
         // cannot be cancelled, so this is the real point of no return, and the

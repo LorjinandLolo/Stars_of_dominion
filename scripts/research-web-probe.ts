@@ -17,6 +17,10 @@ import { validateTechUnlocks } from '../lib/tech/validation';
 import { unlocksOf } from '../lib/tech/unlocks';
 import { closedTechIds, forksOf } from '../lib/tech/forks';
 import { StrategicAIService } from '../lib/ai/strategic-ai-service';
+import { REFORM_COHESION_SHOCK, REFORM_CREDIT_SHARE, applyReform, planReform } from '../lib/tech/reform';
+import { getGovernment } from '../lib/government/government-service';
+import { POLITICAL_CAPITAL_COSTS } from '../lib/actions/political-costs';
+import { peekBuffer } from '../lib/narrative/chronicle';
 import '../lib/tech/techData';
 
 let failures = 0;
@@ -111,6 +115,26 @@ async function main() {
     fillSlotsFromQueue(w, 0);
     check('and goes on once the player chose', w.activeSlots[0].techId === 'mil_t2_ovr_3', w.activeSlots[0].techId ?? 'idle');
 
+    // ── Doctrinal reform, pure ───────────────────────────────────────────────
+    const r: any = TechEngine.initPlayerState('probe');
+    for (const t of all.filter(t => t.tree === 'military' && t.tier === 1)) for (const id of researchPath(r, t.id).ids) applyUnlock(r, id);
+    const modsBefore = JSON.stringify(r.globalModifiers);
+    for (const id of ['mil_t2_ovr_1', 'mil_t2_ovr_3']) { Object.assign(r, TechEngine.assignResearch(r, 'slot-1', id, 0)); finishSlots(r); }
+    check('nothing to reform while undecided', !!planReform(TechEngine.initPlayerState('x'), 'military_t2_path').error);
+    const reformed = applyReform(r, 'military_t2_path');
+    check('a reform takes the path back', !!reformed.plan && !r.unlockedTechIds.includes('mil_t2_ovr_1') && !r.unlockedTechIds.includes('mil_t2_ovr_3'));
+    const round = (m: Record<string, number>) => JSON.stringify(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, Math.round(v * 1e9) / 1e9])));
+    check('its effects are withdrawn', round(r.globalModifiers) === round(JSON.parse(modsBefore)), `${modsBefore} vs ${JSON.stringify(r.globalModifiers)}`);
+    check('the other paths reopen, the old one stays shut', !r.lockedTechIds.includes('mil_t2_pre_1') && r.lockedTechIds.includes('mil_t2_ovr_1'));
+    const lostHours = registry.get('mil_t2_ovr_1')!.researchCost + registry.get('mil_t2_ovr_3')!.researchCost;
+    check(`${REFORM_CREDIT_SHARE * 100}% of the lost research is banked`, r.reformCredit.military_t2_path === Math.round(lostHours * REFORM_CREDIT_SHARE), `${r.reformCredit.military_t2_path}`);
+    check('once per lane per season', !!planReform(r, 'military_t2_path').error);
+    const fresh2 = TechEngine.assignResearch(r, 'slot-1', 'mil_t2_pre_1', 0).activeSlots[0];
+    check('the banked research goes into the new path', fresh2.ticksCompleted > 0, `${fresh2.ticksCompleted}/${fresh2.ticksRequired}`);
+    const e: any = TechEngine.initPlayerState('probe');
+    for (const id of researchPath(e, 'mil_t4_tot_1').ids) applyUnlock(e, id);
+    check('an ending reached is final', !!planReform(e, 'military_t2_path').error);
+
     // ── Breakthroughs, pure ──────────────────────────────────────────────────
     const boosted = registry.get('mil_t1_5')!; // Commission three warships
     const bw: any = { techHistory: new Map() };
@@ -174,6 +198,27 @@ async function main() {
     const after = slot()?.ticksCompleted ?? (ts().unlockedTechIds.includes(boosted.id) ? Infinity : -1);
     check('a breakthrough pays research underway', after - before >= (slot()?.ticksRequired ?? 0) * BOOST_SHARE, `${before} -> ${after}`);
     check('and is remembered', (ts().boostedTechIds ?? []).includes(boosted.id));
+
+    // Doctrinal reform through the worker: price, cohesion, the press.
+    for (const t of all.filter(t => t.tree === 'military' && t.tier === 1)) for (const id of researchPath(ts(), t.id).ids) applyUnlock(ts(), id);
+    for (const x of ts().activeSlots) { x.techId = null; x.status = 'empty'; }
+    applyUnlock(ts(), 'mil_t2_ovr_1');
+    const heldBefore = ts().unlockedTechIds.includes('mil_t2_ovr_1') || ts().activeSlots.some((x: any) => x.techId === 'mil_t2_ovr_1');
+    const gov = getGovernment(world, human)!;
+    gov.politicalCapitalCap = 200;
+    gov.politicalCapital = 100;
+    const cohesionOf = () => [...(world.planetCohesion?.values() ?? [])].filter((r: any) => r.factionId === human).map((r: any) => r.cohesion);
+    const cohBefore = cohesionOf();
+    executeOrder(world, 'TECH_DOCTRINAL_REFORM', { group: 'military_t2_path' }, human);
+    const why = world.economy.factions.get(human)?.lastOrderError?.reason ?? 'none';
+    check('the worker reforms the doctrine', !ts().unlockedTechIds.includes('mil_t2_ovr_1') && ts().lockedTechIds.includes('mil_t2_ovr_1'), `last error: ${why}; ovr_1 held before: ${heldBefore}`);
+    check(`and charges ${POLITICAL_CAPITAL_COSTS.TECH_DOCTRINAL_REFORM} political capital`, getGovernment(world, human)!.politicalCapital === 100 - POLITICAL_CAPITAL_COSTS.TECH_DOCTRINAL_REFORM, `${getGovernment(world, human)!.politicalCapital}`);
+    const cohAfter = cohesionOf();
+    check(`and shakes every world by ${REFORM_COHESION_SHOCK} cohesion`, cohBefore.length > 0 && cohAfter.every((c: number, i: number) => c === Math.max(0, cohBefore[i] - REFORM_COHESION_SHOCK)));
+    check('and the press hears of it', peekBuffer().some(r => r.type === 'doctrine_reformed' && r.actorIds.includes(human)));
+    getGovernment(world, human)!.politicalCapital = 100;
+    executeOrder(world, 'TECH_DOCTRINAL_REFORM', { group: 'military_t2_path' }, human);
+    check('a refused reform costs nothing', getGovernment(world, human)!.politicalCapital === 100);
 
     quiet.restore();
     console.log = realLog;

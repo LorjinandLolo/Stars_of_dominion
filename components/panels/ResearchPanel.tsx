@@ -38,6 +38,9 @@ import { closedBy, closedTechIds, forkChoices, forkCost, forkLabel, forkReadines
 import { SIM_SECONDS_PER_REAL_SECOND } from '@/lib/time/time-config';
 import { researchPath } from '@/lib/tech/queue';
 import { unlocksOf } from '@/lib/tech/unlocks';
+import { planReform } from '@/lib/tech/reform';
+import { POLITICAL_CAPITAL_COSTS } from '@/lib/actions/political-costs';
+import type { PlayerTechState } from '@/lib/tech/types';
 import {
     GUTTER_W,
     TIER_NAMES,
@@ -102,6 +105,7 @@ export default function ResearchPanel() {
     // the full edge list on every 4s sync poll.
     const techState = useUIStore(s => s.techState);
     const playerFactionId = useUIStore(s => s.playerState.factionId);
+    const politicalCapital = useUIStore(s => s.politicsState?.government?.politicalCapital ?? 0);
 
     // Everyone opens on the whole web, the way a Civilization tree reads.
     const [activeBranch, setActiveBranch] = useState<BranchView>('all');
@@ -387,6 +391,23 @@ export default function ResearchPanel() {
         });
         if (!res.success) setError(res.error ?? 'The research queue could not be set.');
     };
+    // Doctrinal Reform (lib/tech/reform.ts) for the fork the sheet is open on.
+    const reformInfo = useMemo(() => {
+        if (!pathGroup) return undefined;
+        const { plan, error } = planReform(techState as unknown as PlayerTechState, pathGroup);
+        return {
+            plan, error,
+            price: POLITICAL_CAPITAL_COSTS.TECH_DOCTRINAL_REFORM ?? 0,
+            held: politicalCapital,
+            creditHours: techState.reformCredit?.[pathGroup] ?? 0,
+        };
+    }, [pathGroup, techState, politicalCapital]);
+    const reformDoctrine = async (group: string) => {
+        setError(null);
+        const res = await dispatchOrder({ actionId: 'TECH_DOCTRINAL_REFORM', factionId: playerFactionId, payload: { group }, label: 'Doctrinal reform' });
+        if (!res.success) setError(res.error ?? 'The reform could not be ordered.');
+    };
+
     const clearQueue = () => {
         void dispatchOrder({ actionId: 'TECH_CLEAR_QUEUE', factionId: playerFactionId, payload: {}, label: 'Clear research queue' });
     };
@@ -861,6 +882,8 @@ export default function ResearchPanel() {
                     onCommit={techId => { void handleResearch(techId); setPathGroup(null); setSelectedId(techId); }}
                     onShow={techId => { setPathGroup(null); handleInspectorSelect(techId); }}
                     onClose={() => setPathGroup(null)}
+                    reform={reformInfo}
+                    onReform={() => { void reformDoctrine(pathGroup); }}
                 />
             )}
         </div>

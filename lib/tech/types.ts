@@ -255,6 +255,13 @@ export interface PlayerTechState {
     researchQueue?: string[];
     /** Techs whose breakthrough has fired (lib/tech/boosts.ts). Never removed. */
     boostedTechIds?: string[];
+
+    // ── Doctrinal reform (lib/tech/reform.ts) ────────────────────────────────
+
+    /** Reforms made this season, per fork group. */
+    doctrineReforms?: Record<string, number>;
+    /** Research hours banked by a reform, paid into the next option of that fork started. */
+    reformCredit?: Record<string, number>;
 }
 
 export interface GameStateContext {

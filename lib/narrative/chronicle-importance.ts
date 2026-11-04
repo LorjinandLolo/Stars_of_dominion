@@ -47,6 +47,7 @@ const BASE_IMPORTANCE: Record<ChronicleEventType, number> = {
     leader_died: 55,
     coup_attempted: 78,
     government_changed: 72,
+    doctrine_reformed: 58,
     secession_declared: 84,
     civil_war_started: 92,
     // Who leads a rebellion now is the story; the rebellion itself already ran.

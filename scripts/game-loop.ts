@@ -38,6 +38,7 @@ import { foundOutpost, newCivilianFleet, refreshDockedCivilians, settleWorld } f
 import { grantStarterKits } from '../lib/start/starter-kit';
 import { CRASH_SPEED, crashCost } from '../lib/tech/crash-program';
 import { MAX_QUEUE, fillSlotsFromQueue, researchPath } from '../lib/tech/queue';
+import { REFORM_COHESION_SHOCK, applyReform } from '../lib/tech/reform';
 import { QUICK_BUILD_SECONDS } from '../lib/construction/build-time';
 import { DEED_AGENTS_RECRUITED, DEED_OPS_LAUNCHED } from '../lib/tech/deed-metrics';
 import { outpostBombarded, outpostCaptured, outpostOrder, surfaceLocked, tickOutposts } from '../lib/outposts/outpost-service';
@@ -3297,6 +3298,41 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             techState.researchQueue = queue;
             for (const _ of fillSlotsFromQueue(techState, world.nowSeconds)) bumpMetric(world, factionId, DEED_RESEARCH_STARTED);
             console.log(`[Order] ${factionId} queued research toward ${payload.techId}: ${queue.length} in queue.`);
+            break;
+        }
+
+        case 'TECH_DOCTRINAL_REFORM': {
+            // payload: { group } — lib/tech/reform.ts. Political capital was
+            // charged above; a refused reform gives it back (recordOrderFailure).
+            const techState = world.tech.get(factionId);
+            const result = techState ? applyReform(techState, payload.group) : { error: 'No research to reform.' };
+            if (!result.plan) {
+                recordOrderFailure(world, factionId, actionId, `Doctrinal reform refused: ${result.error}`);
+                break;
+            }
+            const { plan } = result;
+            for (const record of world.planetCohesion?.values() ?? []) {
+                if (record.factionId === factionId) record.cohesion = Math.max(0, record.cohesion - REFORM_COHESION_SHOCK);
+            }
+            const lane = plan.from.tree.charAt(0).toUpperCase() + plan.from.tree.slice(1);
+            chronicle.record(world, {
+                type: 'doctrine_reformed',
+                actorIds: [factionId],
+                facts: { from: plan.from.name, lane: lane.toLowerCase(), techsLost: plan.lost.length },
+            });
+            fireNotification({
+                id: `doctrine-reform-${factionId}-${plan.group}-${world.nowSeconds}`,
+                factionId,
+                category: 'research',
+                priority: 'normal',
+                title: 'Doctrinal reform',
+                body: `${lane}: ${plan.from.name} abandoned, ${plan.lost.length} technolog${plan.lost.length === 1 ? 'y' : 'ies'} lost. The other paths are open again; ${plan.creditHours}h of research carries over to the one you choose.`,
+                createdAt: new Date().toISOString(),
+                read: false,
+                linkToTab: 'tech',
+                payload: { group: plan.group },
+            });
+            console.log(`[Order] ${factionId} abandoned ${plan.from.id} (${plan.lost.length} lost, ${plan.creditHours}h banked).`);
             break;
         }
 

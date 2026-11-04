@@ -330,6 +330,11 @@ export const MANUAL_DATA: ManualSection[] = [
                     },
                     {
                         type: 'strategy_tip',
+                        title: 'Changing course: Doctrinal Reform',
+                        content: 'A doctrine that does not work can be abandoned once per lane per season, until you start that lane\'s era IV ending. Open the fork (the Forks bar, or Change course on your chosen card) and reform it: it costs 40 political capital and 8 cohesion on every world, the path and everything built on it are lost (buildings stay), the abandoned path closes for the season and the others reopen. A quarter of the lost research carries into the path you choose next. The press will report it.',
+                    },
+                    {
+                        type: 'strategy_tip',
                         title: 'Your advisors never decide a fork',
                         content: 'The research council only ever picks ordinary technologies. Every fork is your call.',
                     },

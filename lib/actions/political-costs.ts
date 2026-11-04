@@ -38,6 +38,8 @@ export const POLITICAL_CAPITAL_COSTS: Record<string, number> = {
     CORP_SET_HOST_POLICY: 5,
     DISCOURSE_POST_OPINION: 2,
     DISCOURSE_VOTE_OPINION: 1,
+    // lib/tech/reform.ts: abandoning a doctrine is a bigger act than a war declaration.
+    TECH_DOCTRINAL_REFORM: 40,
     DISCOURSE_CENSOR_OPINION: 10,
     // Peace is deliberately free: nobody should be priced out of ending a war.
 };
