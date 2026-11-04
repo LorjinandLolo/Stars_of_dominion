@@ -2,8 +2,10 @@
 // Forks of no return in the tech trees.
 //
 // A fork is a `mutuallyExclusiveGroup`: two or three options, of which an
-// empire may only ever hold one. Every tree has two (Specialization and
-// Transformation tiers). Committing to an option closes the others AND every
+// empire may only ever hold one. Every lane has one, in the Specialization
+// era, and each option's capstone is a prerequisite of the matching
+// Transformation ending, so the era II choice decides era IV as well (there
+// is no second fork to contradict it). Committing to an option closes the others AND every
 // technology further down that needs one of them — an all-prerequisites tree
 // has no second road — and that closed set is what the player needs to see
 // before they commit, and afterwards.

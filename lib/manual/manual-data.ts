@@ -326,7 +326,7 @@ export const MANUAL_DATA: ManualSection[] = [
                 blocks: [
                     {
                         type: 'paragraph',
-                        content: 'Every lane splits twice, in era II and era IV, into two or three options. You can only ever have one. The moment you START an option, the others close for the season, and so does every technology that needs them. A tree\'s forks stay shut until you have researched all of its tier I, so nothing you do in your first days is permanent. Fork options carry an amber Fork badge and hang from a dashed amber rail; once a fork opens, Pick a path (the Forks bar, or the button on a fork card) lays every option side by side with what it leads to and what it closes, and asks you to confirm.',
+                        content: 'Every lane splits once, in era II, into two or three paths, and you can only ever have one. The path is who you are in that field and it decides the lane\'s era IV ending: Overwhelming Force leads to the Total War Machine, Precision Warfare to the Elite Precision Force, Adaptive Warfare to the Adaptive Fortress Network. The moment you START a path, the others close for the season, endings included. A lane\'s fork stays shut until you have researched all of its era I, so nothing you do in your first days is permanent. The research queue never chooses a path for you: it stops at the fork. Fork options carry an amber Fork badge and hang from a dashed amber rail; once a fork opens, Pick a path (the Forks bar, or the button on a fork card) lays every option side by side with what it leads to and what it closes, and asks you to confirm.',
                     },
                     {
                         type: 'strategy_tip',

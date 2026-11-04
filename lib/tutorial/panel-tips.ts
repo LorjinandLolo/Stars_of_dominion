@@ -29,7 +29,7 @@ export const PANEL_TIPS: readonly PanelTip[] = [
         lines: [
             'One tree, read left to right through four eras. Pick any technology, even a far one: Research path queues every step on the way and your labs work through it.',
             'Icons on a card show what it opens: buildings, ships, orders. A gold spark is a breakthrough: do the deed it names and part of the research is paid.',
-            'Amber Fork cards are the only permanent choices. When one opens, Pick a path shows every option side by side, and what each one closes, before you commit.',
+            'Amber Fork cards are the only permanent choices: one per lane, in era II, and it decides that lane\'s era IV ending. Pick a path shows every option side by side before you commit.',
         ],
     },
     {

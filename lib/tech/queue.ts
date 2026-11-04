@@ -6,6 +6,8 @@
 // one whenever a slot comes free (step4_research, and right after the order).
 // The queue is the player's choice, so it outranks the research council: a
 // slot the council filled is taken over, exactly as TECH_START_RESEARCH does.
+// It never starts a fork option, though: a permanent choice is made in Pick a
+// path, so the queue waits at the fork and goes on once the option is chosen.
 //
 // Pure over a PlayerTechState plus the registry; the worker and the panel use
 // the same path function so the preview and the result agree.
@@ -63,6 +65,16 @@ export function researchPath(state: Partial<Pick<PlayerTechState, 'unlockedTechI
     visit(targetId);
 
     if (error) return { ids: [], error };
+    // One option per fork: a road that needs two can never be walked.
+    const pick = new Map<string, Tech>();
+    for (const id of [...ids, ...underway]) {
+        const tech = registry.get(id);
+        const group = tech?.mutuallyExclusiveGroup;
+        if (!tech || !group) continue;
+        const other = pick.get(group);
+        if (other && other.id !== id) return { ids: [], error: `It needs both ${other.name} and ${tech.name}, and that fork allows only one.` };
+        pick.set(group, tech);
+    }
     if (ids.length > MAX_QUEUE) return { ids: [], error: `That is ${ids.length} technologies away; the queue holds ${MAX_QUEUE}.` };
     return { ids };
 }
@@ -113,7 +125,8 @@ export function fillSlotsFromQueue(state: PlayerTechState, now: number): string[
         const nextId: string | undefined = queue.find(id => {
             if (underway.has(id)) return false;
             const tech = registry.get(id);
-            return !!tech && TechEngine.researchBlocker(state, tech) === null;
+            // A fork option waits for the player: the queue never commits one.
+            return !!tech && !tech.mutuallyExclusiveGroup && TechEngine.researchBlocker(state, tech) === null;
         });
         if (!nextId) break;
         const next = TechEngine.assignResearch(state, slot.slotId, nextId, now);

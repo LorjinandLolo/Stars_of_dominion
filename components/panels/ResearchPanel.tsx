@@ -614,10 +614,12 @@ export default function ResearchPanel() {
                     <div className="flex-1 min-w-0 space-y-1">
                         <p className="text-[10px] font-display uppercase tracking-[0.2em] text-amber-200">Forks of no return</p>
                         <p className="text-[11px] text-slate-300 leading-relaxed">
-                            Every tree splits twice, at tier II and tier IV. Fork options carry an amber <span className="text-amber-300">Fork</span> badge
-                            and hang from a dashed amber rail. The moment you <em>start</em> one, the other options close for the season,
-                            and so does everything that needs them. A tree&apos;s forks stay shut until you finish its tier I, and when one opens,
-                            <span className="text-amber-200"> Pick a path</span> shows every option side by side before you commit.
+                            Every lane splits once, in era II, and that choice is who you are: it also decides the lane&apos;s era IV ending
+                            (Overwhelming Force leads to the Total War Machine, never to Elite Precision). Fork options carry an amber
+                            <span className="text-amber-300"> Fork</span> badge and hang from a dashed amber rail. The moment you <em>start</em> one,
+                            the other paths close for the season, endings included. A lane&apos;s fork stays shut until you finish its era I, and when one opens,
+                            <span className="text-amber-200"> Pick a path</span> shows every option side by side before you commit. The research queue
+                            never chooses for you: it waits at a fork.
                         </p>
                         <p className="text-[11px] text-slate-400 leading-relaxed">
                             Everything else is safe to try. Your research council never picks a fork for you, and a project
@@ -668,16 +670,24 @@ export default function ResearchPanel() {
                     <span className="flex items-center gap-1 text-[8px] uppercase tracking-widest text-indigo-300/90 mr-1">
                         <ListOrdered size={11} /> Queue
                     </span>
-                    {researchQueue.map((id, i) => (
-                        <button
-                            key={id}
-                            type="button"
-                            onClick={() => handleInspectorSelect(id)}
-                            className="flex items-center gap-1 px-2 py-0.5 rounded-full border border-indigo-400/30 bg-indigo-500/10 text-[9px] text-indigo-100 hover:bg-indigo-500/25"
-                        >
-                            <span className="font-mono text-indigo-300">{i + 1}</span> {byId.get(id)?.name ?? id}
-                        </button>
-                    ))}
+                    {researchQueue.map((id, i) => {
+                        // The queue never starts a fork option; it waits here for Pick a path.
+                        const group = byId.get(id)?.mutuallyExclusiveGroup;
+                        return (
+                            <button
+                                key={id}
+                                type="button"
+                                onClick={() => (group ? setPathGroup(group) : handleInspectorSelect(id))}
+                                title={group ? 'The queue waits here: choose this path yourself' : undefined}
+                                className={`flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] ${group
+                                    ? 'border-amber-400/60 bg-amber-500/15 text-amber-100 hover:bg-amber-500/25'
+                                    : 'border-indigo-400/30 bg-indigo-500/10 text-indigo-100 hover:bg-indigo-500/25'}`}
+                            >
+                                <span className={`font-mono ${group ? 'text-amber-300' : 'text-indigo-300'}`}>{i + 1}</span>
+                                {group && <Signpost size={9} />} {byId.get(id)?.name ?? id}{group && ' · your choice'}
+                            </button>
+                        );
+                    })}
                     <button
                         type="button"
                         onClick={clearQueue}

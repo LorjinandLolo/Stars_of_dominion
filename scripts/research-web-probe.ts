@@ -15,6 +15,7 @@ import { checkBoosts } from '../lib/tech/boosts';
 import { bumpMetric } from '../lib/tech/history-ledger';
 import { validateTechUnlocks } from '../lib/tech/validation';
 import { unlocksOf } from '../lib/tech/unlocks';
+import { closedTechIds, forksOf } from '../lib/tech/forks';
 import { StrategicAIService } from '../lib/ai/strategic-ai-service';
 import '../lib/tech/techData';
 
@@ -89,6 +90,26 @@ async function main() {
     d.activeSlots[0].crash = false;
     fillSlotsFromQueue(d, 0);
     check('council work off the road gives way to the queue', d.activeSlots[0].techId === 'mil_t1_1');
+
+    // ── Forks: one identity per lane, decided in era II ──────────────────────
+    const forks = forksOf(all);
+    check('one fork per lane', forks.size === 5 && [...forks.values()].every(f => f.tier === 2), [...forks.keys()].join(', '));
+    const afterOvr = closedTechIds(all, forks.get('military_t2_path')!.options.filter(o => o.id !== 'mil_t2_ovr_1').map(o => o.id));
+    check('Overwhelming Force closes the other military endings', afterOvr.has('mil_t4_pre_1') && afterOvr.has('mil_t4_adp_1') && !afterOvr.has('mil_t4_tot_1'));
+    const endings: Record<string, string> = { mil_t4_tot_1: 'mil_t2_ovr_1', mil_t4_pre_1: 'mil_t2_pre_1', mil_t4_adp_1: 'mil_t2_adp_1', eco_t4_ind_1: 'eco_t2_ind_1', eco_t4_trd_1: 'eco_t2_trd_1', eco_t4_eff_1: 'eco_t2_eff_1', dip_t4_coa_1: 'dip_t2_all_1', dip_t4_shd_1: 'dip_t2_man_1', dip_t4_lon_1: 'dip_t2_opp_1', inf_t4_mac_1: 'inf_t2_ind_1', inf_t4_uto_1: 'inf_t2_wel_1', inf_t4_hyp_1: 'inf_t2_spc_1', esp_t4_omn_1: 'esp_t2_int_1', esp_t4_obf_1: 'esp_t2_dec_1', esp_t4_man_1: 'esp_t2_sub_1' };
+    const wrongEnding = Object.entries(endings).filter(([end, path]) => !researchPath(fresh, end).ids.includes(path));
+    check('every era IV ending runs through its own era II path', wrongEnding.length === 0, wrongEnding.map(([e]) => e).join(', '));
+    const twoOptions = researchPath(fresh, 'esp_t3_9');
+    check('a road may not need two options of one fork', !twoOptions.error, twoOptions.error ?? '');
+    const w: any = TechEngine.initPlayerState('probe');
+    for (const t of all.filter(t => t.tree === 'military' && t.tier === 1)) for (const id of researchPath(w, t.id).ids) applyUnlock(w, id);
+    w.researchQueue = researchPath(w, 'mil_t2_ovr_3').ids;
+    fillSlotsFromQueue(w, 0);
+    check('the queue waits at a fork instead of choosing', !w.activeSlots.some((s: any) => s.techId) && w.researchQueue[0] === 'mil_t2_ovr_1', w.researchQueue.join(', '));
+    Object.assign(w, TechEngine.assignResearch(w, 'slot-1', 'mil_t2_ovr_1', 0));
+    finishSlots(w);
+    fillSlotsFromQueue(w, 0);
+    check('and goes on once the player chose', w.activeSlots[0].techId === 'mil_t2_ovr_3', w.activeSlots[0].techId ?? 'idle');
 
     // ── Breakthroughs, pure ──────────────────────────────────────────────────
     const boosted = registry.get('mil_t1_5')!; // Commission three warships

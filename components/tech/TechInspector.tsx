@@ -496,7 +496,7 @@ export default function TechInspector({
                             </p>
                             {fork && (
                                 <p className="text-[9px] text-amber-300/90 leading-snug">
-                                    The road starts a fork of no return: {fork.name}. Its rivals close when it begins.
+                                    The road crosses a fork of no return: {fork.name}. The queue stops there and waits for you to choose it in Pick a path.
                                 </p>
                             )}
                         </div>
