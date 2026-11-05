@@ -79,12 +79,24 @@ export function researchPath(state: Partial<Pick<PlayerTechState, 'unlockedTechI
     return { ids };
 }
 
-/** Drop queued techs that are done, closed for good, or no longer known. Mutates. */
+/**
+ * Drop queued techs that are done, closed for good, or no longer known, and
+ * put back any prerequisite the road lost on the way: a council project that
+ * was replaced, or a path a doctrinal reform took away. Without this the queue
+ * waits forever on something nobody is researching. Mutates.
+ */
 export function pruneQueue(state: PlayerTechState): void {
     if (!state.researchQueue?.length) return;
     const unlocked = new Set(state.unlockedTechIds ?? []);
     const closed = closedTechIds(registry.getAll(), state.lockedTechIds ?? []);
-    state.researchQueue = state.researchQueue.filter(id => registry.get(id) && !unlocked.has(id) && !closed.has(id));
+    const kept = state.researchQueue.filter(id => registry.get(id) && !unlocked.has(id) && !closed.has(id));
+    const rebuilt: string[] = [];
+    for (const id of kept) {
+        const road = researchPath(state, id);
+        // A road that no longer exists keeps the tech as it was; pruning drops it once closed.
+        for (const step of road.error ? [id] : road.ids) if (!rebuilt.includes(step)) rebuilt.push(step);
+    }
+    state.researchQueue = rebuilt.filter(id => !(state.activeSlots ?? []).some(s => s.techId === id));
 }
 
 /** The queue's techs and everything they need, directly or further up. */

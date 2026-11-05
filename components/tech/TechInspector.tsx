@@ -291,7 +291,7 @@ export default function TechInspector({
                             <Hourglass size={11} /> Opens after tier I
                         </h3>
                         <p className="text-[10px] text-amber-100/80 leading-relaxed">
-                            Forks are the only permanent choices, so they wait until you know the tree. Finish its tier I first ({forkInfo.held.length} left):
+                            Forks are the only lasting choices, so they wait until you know the lane. Finish its era I first ({forkInfo.held.length} left):
                         </p>
                         <ul className="space-y-1">
                             {forkInfo.held.slice(0, LOST_LISTED).map(t => (

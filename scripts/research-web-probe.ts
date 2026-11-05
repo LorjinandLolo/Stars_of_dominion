@@ -94,6 +94,12 @@ async function main() {
     d.activeSlots[0].crash = false;
     fillSlotsFromQueue(d, 0);
     check('council work off the road gives way to the queue', d.activeSlots[0].techId === 'mil_t1_1');
+    // A prerequisite lost from under the queue (replaced council work, a reform) is put back.
+    const q: any = TechEngine.initPlayerState('probe');
+    applyUnlock(q, 'dip_t1_1'); applyUnlock(q, 'esp_t1_1'); applyUnlock(q, 'esp_t1_2');
+    q.researchQueue = ['dip_t1_6', 'dip_t3_2'];
+    fillSlotsFromQueue(q, 0);
+    check('a lost prerequisite goes back into the queue', q.activeSlots[0].techId === 'dip_t1_3' && q.researchQueue.join() === 'dip_t1_6,dip_t3_2', `${q.activeSlots[0].techId}; ${q.researchQueue.join()}`);
 
     // ── Forks: one identity per lane, decided in era II ──────────────────────
     const forks = forksOf(all);

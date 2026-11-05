@@ -231,7 +231,7 @@ export default function TechNode({
                             className={`shrink-0 inline-flex items-center gap-0.5 text-[8px] font-display uppercase tracking-wider px-1 rounded border ${
                                 fork.decided ? 'border-white/10 text-slate-500' : 'border-amber-400/60 bg-amber-500/15 text-amber-300'
                             }`}
-                            title={fork.decided ? 'Fork already decided' : 'Fork: choose one — permanent'}
+                            title={fork.decided ? 'Fork already decided' : 'Fork: choose one — it holds for the season unless you reform it'}
                         >
                             <Signpost size={9} /> Fork
                         </span>

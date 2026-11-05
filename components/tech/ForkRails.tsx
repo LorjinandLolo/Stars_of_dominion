@@ -96,7 +96,7 @@ export default function ForkRails({ forks, offset, choices, width, height }: For
                     >
                         {chosen
                             ? `${forkLabel(fork)} · chose ${chosen.name}`
-                            : `${forkLabel(fork)} · choose one of ${fork.options.length} · permanent`}
+                            : `${forkLabel(fork)} · choose one of ${fork.options.length} · for the season`}
                     </div>
                 );
             })}
