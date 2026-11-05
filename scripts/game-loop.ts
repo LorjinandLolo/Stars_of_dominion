@@ -197,6 +197,7 @@ import { ensureGovernors, appointGovernor, APPOINT_GOVERNOR_COST } from '../lib/
 import { lobbyParty, decreePolicy } from '../lib/government/parliament-service';
 import { ensureCohesion } from '../lib/government/cohesion-service';
 import { repairApprovalCollapse } from '../lib/government/approval-repair';
+import { repairFleetShellPower } from '../lib/combat/fleet-power-repair';
 import { answerDefiance } from '../lib/government/defiance-service';
 import { grantConcession, suppressSecession } from '../lib/government/secession-service';
 import { recognizeBreakaway, guaranteeBreakaway } from '../lib/government/foreign-interference-service';
@@ -587,6 +588,13 @@ async function loadWorld(): Promise<GameWorldState> {
             for (const line of repair.lines) console.log(`[Tick Worker] Approval repair: ${line}`);
         }
     } catch (e) { console.error('[Tick Worker] Approval repair failed:', e); }
+    // One-off: fleets commissioned while an empty shell still rated 100 power
+    // carry the extra 90 into every battle (lib/combat/fleet-power-repair.ts).
+    // Fleets come from the faction shards, restored above.
+    try {
+        const repair = repairFleetShellPower(world as any);
+        for (const f of repair.fixed) console.log(`[Tick Worker] Fleet power repair: ${f.name} (${f.fleetId}) ${f.from} -> ${f.to}`);
+    } catch (e) { console.error('[Tick Worker] Fleet power repair failed:', e); }
     // Charter Corporations: the political ledgers plus per-company backfill for
     // snapshots written before companies had charters, personalities or a board.
     try { ensureCorporateState(world); } catch (e) { console.error('[Tick Worker] Corporate bootstrap failed:', e); }

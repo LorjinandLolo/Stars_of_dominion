@@ -431,7 +431,24 @@ function step4_research(world: ReturnType<typeof getGameWorldState>) {
             if (legacyTechMult && legacyTechMult > 0) researchSpeed *= legacyTechMult;
 
             // Breakthroughs first, so one earned this tick counts toward it.
-            for (const tech of checkBoosts(world as any, factionId, techState)) {
+            const fired = checkBoosts(world as any, factionId, techState);
+            // Several at once (deeds done before breakthroughs existed, or a
+            // war that ticks three boxes) arrive as one notice, not a flood.
+            if (fired.length > 2) {
+                fireNotification({
+                    id: `research-boost-${factionId}-batch-${world.nowSeconds}`,
+                    factionId,
+                    category: 'research',
+                    priority: 'normal',
+                    title: `${fired.length} breakthroughs`,
+                    body: `What your empire has already done pays ${Math.round(BOOST_SHARE * 100)}% of: ${fired.map(t => t.name).join(', ')}.`,
+                    createdAt: new Date().toISOString(),
+                    read: false,
+                    linkToTab: 'tech',
+                    payload: { techIds: fired.map(t => t.id) },
+                });
+            }
+            for (const tech of fired.length > 2 ? [] : fired) {
                 fireNotification({
                     id: `research-boost-${factionId}-${tech.id}`,
                     factionId,
