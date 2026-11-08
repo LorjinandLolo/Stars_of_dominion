@@ -528,7 +528,9 @@ const deliberatedOrders = new Set<string>();
  * Loads the authoritative world from the session snapshot + faction shards
  * and normalizes legacy data. Called once at startup and after any tick error.
  */
-async function loadWorld(): Promise<GameWorldState> {
+// Exported for dev staging scripts (scripts/stage-ground-test.ts), which load,
+// edit and save the world while no worker is running.
+export async function loadWorld(): Promise<GameWorldState> {
     const doc = await prisma.multiplayerSession.findUniqueOrThrow({ where: { id: SESSION_DOC_ID } });
     const world = deserializeWorld(doc.snapshot);
 
@@ -1368,7 +1370,7 @@ async function runGameTick() {
  * `force` gates real changes to the 30s cadence (or order/strategic ticks);
  * without it, changed state stays in memory until the next cadence tick.
  */
-async function saveWorldState(world: any, force: boolean): Promise<boolean> {
+export async function saveWorldState(world: any, force: boolean): Promise<boolean> {
     // Off-cadence ticks return before serializing: the clone + stringify of the
     // full world costs more than everything else in an idle tick combined.
     if (!force) return false;
@@ -8510,6 +8512,13 @@ function startHangWatchdog(): void {
 // Start
 async function main() {
     console.log(`[Tick Worker] Starting (worker id: ${WORKER_ID})...`);
+    // Dev only: a faster ground clock for playtesting sieges (lib/combat/siege/siege-pacing.ts).
+    // SIEGE_CYCLE_TICKS=6 makes a cycle 30 seconds; sieges started afterwards keep it.
+    const devCycle = Number(process.env.SIEGE_CYCLE_TICKS);
+    if (process.env.NODE_ENV !== 'production' && devCycle >= 1) {
+        pacing.cycleLengthTicks = Math.floor(devCycle);
+        console.log(`[Tick Worker] Dev siege pacing: ${pacing.cycleLengthTicks} ticks per cycle.`);
+    }
     if (!(await acquireLease())) {
         console.error('[Tick Worker] Another worker already holds the lease and is demonstrably alive — refusing to start.');
         process.exit(1);

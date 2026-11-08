@@ -574,8 +574,15 @@ export class BattleRenderer {
         this.sprites = new InstancePool(this.scene, quad, spriteMat, 64, { renderOrder: 10 });
         this.beams = new InstancePool(this.scene, quad, beamMat, 32, { renderOrder: 11 });
 
-        void this.installModels();
+        this.ready = this.installModels();
     }
+
+    /**
+     * Settles once the glTF drop-ins are in (or failed and the placeholders
+     * stay). The battle view holds the simulation until then, so nothing moves
+     * while the hulls are still procedural stand-ins.
+     */
+    readonly ready: Promise<void>;
 
     // ── Static scenery ──
 

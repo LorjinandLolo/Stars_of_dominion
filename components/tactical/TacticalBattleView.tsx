@@ -70,6 +70,8 @@ import {
     type HardpointLayout,
 } from '@/lib/tactical/render3d/hardpoints';
 
+/** Longest the battle waits for hull models before starting on placeholders. */
+const LOAD_CAP_MS = 8000;
 const TAU = Math.PI * 2;
 const ARRIVAL_WARP_SECONDS = 4;   // mirrors ARRIVAL_DELAY in lib/tactical/sim.ts
 const BEAM_FADE_SECONDS = 0.12;   // mirrors beam expiry in lib/tactical/sim.ts
@@ -275,6 +277,17 @@ export default function TacticalBattleView({
     // ── Speed / selection (mirrored into refs for the render loop) ──
     const [speed, setSpeedState] = React.useState(1);
     const speedRef = React.useRef(1);
+    // The battle waits while the 3D hull models download: the renderer shows
+    // procedural placeholders until they land, and enemies used to be moving
+    // before the real ships appeared. Released by the renderer's ready
+    // promise, by a 2D fallback, or by LOAD_CAP_MS at the latest.
+    const [loading, setLoadingState] = React.useState(true);
+    const loadingRef = React.useRef(true);
+    const finishLoading = React.useCallback(() => {
+        if (!loadingRef.current) return;
+        loadingRef.current = false;
+        setLoadingState(false);
+    }, []);
     const setSpeed = (v: number) => {
         speedRef.current = v;
         setSpeedState(v);
@@ -483,6 +496,7 @@ export default function TacticalBattleView({
         // force-loses its context, and a canvas with a lost context can never
         // host a new one, so every run of this effect needs a fresh element.
         let glCancelled = false;
+        const loadCap = window.setTimeout(finishLoading, LOAD_CAP_MS);
         const glCanvas = document.createElement('canvas');
         glCanvas.className = 'absolute inset-0 h-full w-full';
         wrapper.insertBefore(glCanvas, canvas);
@@ -498,6 +512,7 @@ export default function TacticalBattleView({
                         });
                         r.resize(viewRef.current);
                         rendererRef.current = r;
+                        void r.ready.then(() => { if (!glCancelled) finishLoading(); });
                         if (process.env.NODE_ENV !== 'production') {
                             // Dev-only handle so a console probe can time frames.
                             // hardpointPass lays out and draws the marker overlay once, returning the marker count.
@@ -512,9 +527,10 @@ export default function TacticalBattleView({
                         }
                     } catch (err) {
                         console.warn('[tactical] WebGL renderer unavailable, drawing the world in 2D', err);
+                        finishLoading();
                     }
                 })
-                .catch(err => console.warn('[tactical] 3D renderer failed to load, drawing the world in 2D', err));
+                .catch(err => { console.warn('[tactical] 3D renderer failed to load, drawing the world in 2D', err); finishLoading(); });
         }
 
         const toLocal = (clientX: number, clientY: number) => {
@@ -2017,7 +2033,7 @@ export default function TacticalBattleView({
             last = now;
             const st = stateRef.current;
             if (st) {
-                if (speedRef.current > 0) update(st, dt * speedRef.current);
+                if (speedRef.current > 0 && !loadingRef.current) update(st, dt * speedRef.current);
                 stepCamera(dt);
                 draw(st);
             }
@@ -2027,6 +2043,7 @@ export default function TacticalBattleView({
 
         return () => {
             cancelAnimationFrame(raf);
+            window.clearTimeout(loadCap);
             glCancelled = true;
             rendererRef.current?.dispose();
             rendererRef.current = null;
@@ -2093,6 +2110,14 @@ export default function TacticalBattleView({
     return (
         <div ref={wrapperRef} className="fixed inset-0 z-50 bg-slate-950 overflow-hidden select-none">
             <canvas ref={canvasRef} className="absolute inset-0 cursor-crosshair touch-none" />
+
+            {loading && (
+                <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-slate-950/80 backdrop-blur-sm pointer-events-none" role="status" aria-live="polite">
+                    <span className="h-8 w-8 rounded-full border-2 border-indigo-400/30 border-t-indigo-300 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    <span className="text-[11px] font-display uppercase tracking-[0.3em] text-indigo-200">Bringing the fleets in</span>
+                    <span className="text-[10px] text-slate-400">The battle starts when every ship is on the field.</span>
+                </div>
+            )}
 
             {/* ── Top bar ── */}
             <div className="absolute top-0 inset-x-0 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-2 md:px-4 py-2 bg-slate-950/85 backdrop-blur-md border-b border-indigo-700/30 pointer-events-none">
