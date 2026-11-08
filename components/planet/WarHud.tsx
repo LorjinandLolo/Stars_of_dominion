@@ -2,20 +2,31 @@
 
 // components/planet/WarHud.tsx
 // Command bar for a planet under invasion: who is winning, what the front is
-// doing, and the stance/prediction orders for the next tactical cycle.
+// doing, the general fighting the player's side, and the stance for the next
+// cycle. The general (lib/ai/ground-general.ts) guesses the enemy's stance;
+// the player is no longer asked to.
 
 import React from 'react';
 import { useUIStore } from '@/lib/store/ui-store';
 import { dispatchOrder } from '@/lib/multiplayer/order-client';
 import type { PlanetSurface } from '@/lib/planet-surface/types';
 import { occupationShare } from '@/lib/combat/siege/district-front';
-import { Swords, Shield, Wind, ScrollText, LogOut, Crosshair, Users, Map, Play, X } from 'lucide-react';
+import { Swords, Shield, Wind, ScrollText, LogOut, Users, Map, Play, X, Medal } from 'lucide-react';
 import { controllerOf } from '@/lib/combat/siege/district-front';
 import { SIEGE_CYCLE_TICKS, TICK_REAL_SECONDS, cycleRealSeconds } from '@/lib/combat/siege/siege-pacing';
 import type { Strongpoint } from '@/lib/combat/siege/strongpoints';
 import PrisonerPanel from './PrisonerPanel';
 import GroundCommandPanel from './GroundCommandPanel';
 import { airDropForce, airDropMen, airDropTargets, DROP_LABEL } from '@/lib/combat/siege/air-drop';
+
+/** The generals a player can put in command (lib/ai/ground-general.ts PLAYER_TEMPERAMENTS). */
+const GENERALS = [
+    { id: 'aggressive', label: 'Aggressive', about: 'Attacks at even odds, keeps no reserve, goes for the shield and then the capital.' },
+    { id: 'defensive', label: 'Defensive', about: 'Waits for good odds, keeps a reserve, holds strongpoints and counter-attacks on sure things.' },
+    { id: 'logistical', label: 'Logistical', about: 'Keeps the army whole: pulls tired pieces early, rallies and screens often, takes the barracks first.' },
+] as const;
+/** Mirrors lib/ai/war-ai.ts DEFAULT_PLAYER_GENERAL. */
+const DEFAULT_GENERAL = { attacker: 'aggressive', defender: 'defensive' } as const;
 
 const STANCES = [
     { id: 'AGGRESSIVE_ASSAULT', label: 'ASSAULT', icon: <Swords size={12} />, beats: 'HOLD', color: '#f87171' },
@@ -59,7 +70,9 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
 
     const share = war ? occupationShare(surface, war) : (siege.defenderState.occupationProgress ?? 0);
     const myTactic = isAttacker ? siege.attackerState.activeAttackerTactic : siege.defenderState.activeDefenderTactic;
-    const myPrediction = isAttacker ? siege.attackerState.attackerPrediction : siege.defenderState.defenderPrediction;
+    const mySideKey = isAttacker ? 'attacker' : 'defender';
+    const myGeneral: string = war?.generals?.[mySideKey] ?? DEFAULT_GENERAL[mySideKey];
+    const generalIntent: string | undefined = (war as any)?.aiIntent?.[mySideKey];
 
     const nameOf = (id: string) =>
         (factions[id] as any)?.name ?? String(id).replace(/^faction-/, '').replace(/[-_]/g, ' ');
@@ -207,6 +220,40 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                 )}
             </div>
 
+            {/* The general fighting this side whenever the player does not */}
+            {(isAttacker || isDefender) && war && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 border-b border-slate-800/80">
+                    <span className="text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase flex items-center gap-1">
+                        <Medal size={10} /> General
+                    </span>
+                    {GENERALS.map(g => {
+                        const active = myGeneral === g.id;
+                        return (
+                            <button
+                                key={g.id}
+                                onClick={() => order('MIL_SET_GENERAL', { planetId: planet.id, temperament: g.id }, `${g.label} general on ${planet.name}`)}
+                                title={g.about}
+                                aria-pressed={active}
+                                className={[
+                                    'px-2 py-1 rounded text-[9px] font-display tracking-[0.1em] border transition-all',
+                                    active
+                                        ? 'bg-amber-400 text-slate-950 border-amber-400'
+                                        : 'text-slate-400 border-slate-700/60 hover:border-amber-500/50 hover:text-amber-300',
+                                ].join(' ')}
+                            >
+                                {g.label.toUpperCase()}
+                            </button>
+                        );
+                    })}
+                    <span className="text-[10px] text-slate-300 truncate min-w-0 flex-1" title={generalIntent}>
+                        {generalIntent ?? 'Taking stock of the board.'}
+                    </span>
+                    <span className="basis-full text-[9px] text-slate-500">
+                        Your general fights every piece you don't move. Click a piece, then click (or right-click) a lit district: it's yours until it arrives.
+                    </span>
+                </div>
+            )}
+
             {/* Orders for the next cycle */}
             {(isAttacker || isDefender) && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
@@ -225,30 +272,6 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                                         : { color: s.color, backgroundColor: `${s.color}18`, borderColor: `${s.color}55` }}
                                 >
                                     {s.icon}{s.label}
-                                </button>
-                            );
-                        })}
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                        <span className="text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase mr-1 flex items-center gap-1">
-                            <Crosshair size={9} /> Read
-                        </span>
-                        {STANCES.map(s => {
-                            const active = myPrediction === s.id;
-                            return (
-                                <button
-                                    key={s.id}
-                                    onClick={() => order('MIL_SET_GROUND_PREDICTION', { planetId: planet.id, tacticId: s.id }, `Predicting ${s.label} on ${planet.name}`)}
-                                    title={`Guess the enemy will ${s.label}: right = ×1.3 damage, wrong = ×0.85`}
-                                    className={[
-                                        'px-2 py-1 rounded text-[9px] font-display tracking-[0.1em] border transition-all',
-                                        active
-                                            ? 'bg-amber-400 text-slate-950 border-amber-400'
-                                            : 'text-slate-400 border-slate-700/60 hover:border-amber-500/50 hover:text-amber-300',
-                                    ].join(' ')}
-                                >
-                                    {s.label}
                                 </button>
                             );
                         })}

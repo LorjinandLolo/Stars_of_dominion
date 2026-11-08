@@ -116,6 +116,8 @@ export function fogView(
         callInReady: { [side]: war.callInReady?.[side] ?? {} },
         // The AI general's notes are its own side's business.
         ...({ aiIntent: { [side]: (war as any).aiIntent?.[side] }, aiIdle: undefined } as object),
+        // So is which general a player picked.
+        generals: war.generals?.[side] ? { [side]: war.generals[side] } : undefined,
         lastReport: report ? {
             ...report,
             // Every fight in the report was one you were in or watched.
@@ -128,7 +130,7 @@ export function fogView(
 }
 
 /** Fields of a ground war that are served per side, never in the shared snapshot. */
-export const GROUND_SECRET_FIELDS = ['formations', 'plans', 'moments', 'callIns', 'callInReady', 'lastReport', 'aiIntent', 'aiIdle'] as const;
+export const GROUND_SECRET_FIELDS = ['formations', 'plans', 'moments', 'callIns', 'callInReady', 'lastReport', 'aiIntent', 'aiIdle', 'generals'] as const;
 
 /**
  * Removes every ground-war secret from a parsed snapshot tree (the shared

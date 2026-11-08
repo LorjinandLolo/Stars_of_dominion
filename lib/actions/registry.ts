@@ -188,6 +188,13 @@ export const ACTION_DEFINITIONS: Record<PlayerActionId, ActionSchema> = {
     params: { techId: "id" },
     cost: {}
   },
+  // lib/ai/ground-general.ts: the temperament of the general fighting a player's ground war.
+  MIL_SET_GENERAL: {
+    id: "MIL_SET_GENERAL",
+    category: "military",
+    params: { planetId: "id" },
+    cost: {}
+  },
   TECH_CLEAR_QUEUE: {
     id: "TECH_CLEAR_QUEUE",
     category: "research",

@@ -91,6 +91,7 @@ import type { BattlePlan } from '@/lib/combat/siege/battle-plans';
 import type { Formation } from '@/lib/combat/siege/formations';
 import type { Strongpoint } from '@/lib/combat/siege/strongpoints';
 import { applyDefaultDefence, CAPITAL_PIECES } from '@/lib/combat/siege/defence-doctrine';
+import { GENERAL_PROFILES, type GeneralTemperament, type PlayerTemperament } from '@/lib/ai/ground-general';
 import { CAPITAL_SECTOR } from '@/lib/combat/siege/district-front';
 import { commandGround } from '@/lib/ai/ground-general';
 import { callInBlocked, queueCallIn } from '@/lib/combat/siege/call-ins';
@@ -922,6 +923,34 @@ const AI_READ_CHANCE = 0.5;
  *   - defender: the shared doctrine, plus counter-attacks on weak invader pieces;
  *   - both, once per cycle: a stance and read, answers to its moments, call-ins.
  */
+/** The general a player gets until they pick one: the invader presses, the defender holds. */
+export const DEFAULT_PLAYER_GENERAL: Record<'attacker' | 'defender', PlayerTemperament> = {
+    attacker: 'aggressive',
+    defender: 'defensive',
+};
+
+/**
+ * Who fights a side of a ground war. AI empires, natives and camp revolts get
+ * the balanced general and nothing of theirs is held back. A player gets the
+ * general they picked (war.generals), who fights every piece they have not
+ * ordered themselves, so a battle goes on when nobody is at the board.
+ */
+export function sideGeneral(world: GameWorldState, war: any, side: 'attacker' | 'defender', factionId: string | undefined): { temperament: GeneralTemperament; human: boolean } | null {
+    if (!factionId) return null;
+    if (isAIRunFaction(world as any, factionId) || isPseudoEmpireId(factionId)) return { temperament: 'balanced', human: false };
+    return { temperament: war?.generals?.[side] ?? DEFAULT_PLAYER_GENERAL[side], human: true };
+}
+
+/**
+ * A piece the player ordered stays theirs until its march is done; then the
+ * general picks it up again. Plans the player set run their own pieces.
+ */
+function heldByPlayer(f: Formation): boolean {
+    if (!f.playerHeld) return false;
+    if (f.moveTo == null && !(f.path?.length) && !f.redeploying) { delete f.playerHeld; return false; }
+    return true;
+}
+
 export function aiCommandGroundWars(world: GameWorldState): void {
     if (!Array.isArray((world as any).claimedFactionIds)) return;
     for (const planet of world.construction.planets.values() as Iterable<any>) {
@@ -934,8 +963,11 @@ export function aiCommandGroundWars(world: GameWorldState): void {
             ['defender', siege.defenderEmpireId],
         ];
         for (const [side, factionId] of sides) {
-            // Native peoples and camp inmates in revolt have no player: the AI general fights for them.
-            if (!factionId || !(isAIRunFaction(world as any, factionId) || isPseudoEmpireId(factionId))) continue;
+            // AI empires, native peoples and camp revolts fight with the balanced
+            // general; a player's side with the general they picked.
+            const general = sideGeneral(world, war, side, factionId);
+            if (!general) continue;
+            const human = general.human;
             const surface = generateSurface(planet.id, planet.planetType, planet.tags);
             const points: Strongpoint[] = war.strongpoints ?? [];
             war.plans = war.plans ?? [];
@@ -945,6 +977,8 @@ export function aiCommandGroundWars(world: GameWorldState): void {
             // a human defender gets until they give an order). The general
             // only adds counter-attacks on top of it.
             let pinned: Set<string> | undefined;
+            // The general carries the doctrine for a player's defence too.
+            if (side === 'defender' && human) war.defenderAuto = false;
             if (side === 'defender') {
                 // The doctrine pins every piece standing on a post; the general
                 // keeps only the post's quota (the strongest) and may use the rest.
@@ -961,8 +995,9 @@ export function aiCommandGroundWars(world: GameWorldState): void {
                     for (const f of forms.sort((x, y) => y.strength - x.strength).slice(0, quota)) pinned.add(f.id);
                 }
             }
-            else {
-                // The attacker fights the board itself: no standing plan.
+            else if (!human) {
+                // The AI attacker fights the board itself: no standing plan.
+                // A player's plans are theirs and keep running their pieces.
                 war.plans = war.plans.filter((p: BattlePlan) => p.side !== 'attacker');
                 for (const f of war.formations as Formation[]) if (f.side === 'attacker') f.planId = null;
             }
@@ -976,11 +1011,14 @@ export function aiCommandGroundWars(world: GameWorldState): void {
                 rng: generalRng(planet.id, side, siege.cycleCount),
                 idleCycles: (war as any).aiIdle?.[side] ?? 0,
                 pinned,
+                profile: GENERAL_PROFILES[general.temperament],
             });
             const byId = new Map((war.formations as Formation[]).map(f => [f.id, f]));
             for (const o of plan.orders) {
                 const f = byId.get(o.formationId);
                 if (!f) continue;
+                // The player's own orders and plans outrank the general's.
+                if (human && (heldByPlayer(f) || f.planId)) continue;
                 f.planId = null;
                 f.path = [];
                 f.redeploying = false;
@@ -995,10 +1033,12 @@ export function aiCommandGroundWars(world: GameWorldState): void {
             if (memo[side] === siege.cycleCount) continue;
             memo[side] = siege.cycleCount;
             const guess = generalRng(planet.id, side + ':read', siege.cycleCount)() < AI_READ_CHANCE ? plan.prediction : undefined;
-            if (side === 'attacker') {
+            // A posture the player picked for this cycle stands.
+            const playerPosture = human && (siege as any).playerTacticCycle?.[side] === siege.cycleCount;
+            if (!playerPosture && side === 'attacker') {
                 siege.attackerState.activeAttackerTactic = plan.tactic;
                 siege.attackerState.attackerPrediction = guess;
-            } else {
+            } else if (!playerPosture) {
                 siege.defenderState.activeDefenderTactic = plan.tactic;
                 siege.defenderState.defenderPrediction = guess;
             }

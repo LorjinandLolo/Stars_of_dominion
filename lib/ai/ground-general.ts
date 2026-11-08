@@ -19,6 +19,11 @@
 // The defender keeps the shared doctrine (defence-doctrine.ts) as its
 // backbone and this adds counter-attacks on weak, exposed invader pieces.
 // Pure over the board: returns orders, the caller applies them.
+//
+// Temperament: every number above is a dial in a GeneralProfile. AI empires
+// fight 'balanced' (the tuned defaults); a player picks an aggressive,
+// defensive or logistical general, who fights their side whenever they do
+// not move a piece themselves (lib/ai/war-ai.ts aiCommandGroundWars).
 
 import type { PlanetSurface, TerrainType } from '@/lib/planet-surface/types';
 import type { DistrictWarState, GroundUnitType, TacticalStanceId } from '@/lib/combat/siege/siege-types';
@@ -45,7 +50,7 @@ const GROUND: Record<TerrainType, number> = {
     toxic: 1.3, frozen: 1.25, ruins: 1.2, desert: 1, plains: 0.9, ocean: 1,
 };
 
-/** Odds the attacker wants before it commits to an assault on a district. */
+/** Odds the attacker wants before it commits to an assault on a district (balanced). */
 export const ASSAULT_ODDS = 1.25;
 /**
  * Odds it settles for once it has gone PATIENCE cycles without attacking: a
@@ -66,6 +71,62 @@ export const RECOVER_ORG = 45;
 const RESERVE_SHARE = 0.2;
 /** Odds the defender wants before counter-attacking an invader piece. */
 const COUNTER_ODDS = 1.4;
+
+export type GeneralTemperament = 'balanced' | 'aggressive' | 'defensive' | 'logistical';
+/** The three a player chooses from; 'balanced' is the AI's own. */
+export const PLAYER_TEMPERAMENTS = ['aggressive', 'defensive', 'logistical'] as const;
+export type PlayerTemperament = typeof PLAYER_TEMPERAMENTS[number];
+
+export interface GeneralProfile {
+    /** Odds wanted before an assault, and the odds settled for after `patience` idle cycles. */
+    assaultOdds: number;
+    pressureOdds: number;
+    patience: number;
+    /** Odds at which an assault stops adding formations. */
+    enoughOdds: number;
+    /** Assaults per cycle as attacker, counter-attacks per cycle as defender. */
+    maxAssaults: number;
+    maxCounters: number;
+    /** Odds the defender wants before counter-attacking. */
+    counterOdds: number;
+    /** Organisation below which a piece is pulled out of the line. */
+    recoverOrg: number;
+    /** Share of the attacker's power held back as a reserve. */
+    reserveShare: number;
+    /** Average organisation below which it calls a rally. */
+    rallyBelowOrg: number;
+    /** Local disadvantage (their power / ours) at which it lays smoke. */
+    smokeAt: number;
+    /** What an attacker goes for, in order, before the capital. */
+    objectives: Array<'shield' | 'barracks' | 'fortress'>;
+}
+
+export const GENERAL_PROFILES: Record<GeneralTemperament, GeneralProfile> = {
+    balanced: {
+        assaultOdds: ASSAULT_ODDS, pressureOdds: PRESSURE_ODDS, patience: PATIENCE, enoughOdds: ENOUGH_ODDS,
+        maxAssaults: MAX_ASSAULTS, maxCounters: 1, counterOdds: COUNTER_ODDS, recoverOrg: RECOVER_ORG,
+        reserveShare: RESERVE_SHARE, rallyBelowOrg: 55, smokeAt: 1.5, objectives: ['shield', 'barracks'],
+    },
+    // Takes even fights, keeps no reserve, goes for the shield and then the capital.
+    aggressive: {
+        assaultOdds: 1.0, pressureOdds: 0.75, patience: 1, enoughOdds: 1.8,
+        maxAssaults: 3, maxCounters: 2, counterOdds: 1.1, recoverOrg: 30,
+        reserveShare: 0, rallyBelowOrg: 45, smokeAt: 2, objectives: ['shield'],
+    },
+    // Waits for good odds, keeps a big reserve, counter-attacks only on sure things.
+    defensive: {
+        assaultOdds: 1.6, pressureOdds: 1.15, patience: 4, enoughOdds: 2.6,
+        maxAssaults: 1, maxCounters: 1, counterOdds: 1.8, recoverOrg: 55,
+        reserveShare: 0.3, rallyBelowOrg: 60, smokeAt: 1.3, objectives: ['shield', 'fortress', 'barracks'],
+    },
+    // Keeps the army whole: pulls tired pieces early, rallies and screens often,
+    // and takes the barracks (the defender's levy) before anything else.
+    logistical: {
+        assaultOdds: 1.35, pressureOdds: 1.0, patience: 3, enoughOdds: 2.4,
+        maxAssaults: 2, maxCounters: 1, counterOdds: 1.5, recoverOrg: 60,
+        reserveShare: 0.25, rallyBelowOrg: 65, smokeAt: 1.25, objectives: ['barracks', 'shield'],
+    },
+};
 
 export interface GeneralOrder {
     formationId: string;
@@ -103,6 +164,8 @@ export interface GeneralContext {
      * strongpoints. The general never moves them: an empty capital is a lost war.
      */
     pinned?: Set<string>;
+    /** How it fights; 'balanced' when not given. */
+    profile?: GeneralProfile;
 }
 
 const other = (s: FormationSide): FormationSide => s === 'attacker' ? 'defender' : 'attacker';
@@ -152,7 +215,11 @@ function objective(ctx: GeneralContext, own: Formation[]): number {
     const next = (kind: Strongpoint['kind']) => ctx.strongpoints
         .filter(p => p.kind === kind && p.active && p.holder === enemy && reachable(p.sectorIndex))
         .map(p => p.sectorIndex)[0];
-    if (ctx.side === 'attacker') return next('shield') ?? next('barracks') ?? CAPITAL_SECTOR;
+    if (ctx.side !== 'attacker') return CAPITAL_SECTOR;
+    for (const kind of (ctx.profile ?? GENERAL_PROFILES.balanced).objectives) {
+        const at = next(kind);
+        if (at !== undefined) return at;
+    }
     return CAPITAL_SECTOR;
 }
 
@@ -193,6 +260,7 @@ function answerMoments(ctx: GeneralContext, view: DistrictWarState, own: Formati
  */
 export function commandGround(ctx: GeneralContext): GeneralPlan {
     const { surface, side, cycle } = ctx;
+    const p = ctx.profile ?? GENERAL_PROFILES.balanced;
     const enemy = other(side);
     const view = fogView(surface, ctx.war, side, cycle, ctx.orbitHolder);
     const formations = view.formations ?? [];
@@ -228,7 +296,7 @@ export function commandGround(ctx: GeneralContext): GeneralPlan {
     // Broken formations come out of the line first.
     const fit: Formation[] = [];
     for (const f of own) {
-        if ((f.organization ?? 100) >= RECOVER_ORG || f.encircled) { fit.push(f); continue; }
+        if ((f.organization ?? 100) >= p.recoverOrg || f.encircled) { fit.push(f); continue; }
         const threatened = adjacency[f.sectorIndex].some(n => at(n, enemy).length) || at(f.sectorIndex, enemy).length;
         if (!threatened) { order(f, null, 'DEFENSIVE_HOLD'); continue; }
         const back = legalMoves(surface, view, f)
@@ -250,14 +318,14 @@ export function commandGround(ctx: GeneralContext): GeneralPlan {
     // The reserve: the strongest fit pieces not already in contact, when the
     // army can spare them. The attacker only — the doctrine keeps the defender's.
     const reserve = new Set<string>();
-    if (side === 'attacker' && fit.length >= 5) {
+    if (side === 'attacker' && fit.length >= 5 && p.reserveShare > 0) {
         const totalPower = power(fit);
         const spare = fit
             .filter(f => !at(f.sectorIndex, enemy).length && (f.unitType === 'ARMOR' || f.unitType === 'AIRBORNE' || f.unitType === 'INFANTRY'))
             .sort((a, b) => power([b]) - power([a]));
         let held = 0;
         for (const f of spare) {
-            if (held + power([f]) > totalPower * RESERVE_SHARE) continue;
+            if (held + power([f]) > totalPower * p.reserveShare) continue;
             reserve.add(f.id);
             held += power([f]);
         }
@@ -295,10 +363,10 @@ export function commandGround(ctx: GeneralContext): GeneralPlan {
     // The defender only counter-attacks at better odds and only into ground
     // the invader took from it.
     const want = isAttacker
-        ? ((ctx.idleCycles ?? 0) >= PATIENCE ? PRESSURE_ODDS : ASSAULT_ODDS)
-        : COUNTER_ODDS;
+        ? ((ctx.idleCycles ?? 0) >= p.patience ? p.pressureOdds : p.assaultOdds)
+        : p.counterOdds;
     for (const t of scored) {
-        if (assaults.length >= (isAttacker ? MAX_ASSAULTS : 1)) break;
+        if (assaults.length >= (isAttacker ? p.maxAssaults : p.maxCounters)) break;
         if (t.def <= 0) continue;
         if (!isAttacker && controllerOf(view, t.idx) !== 'attacker') continue;
         const pool = t.forms.filter(f => !committed.has(f.id) && !orders.has(f.id) && (isAttacker ? !reserve.has(f.id) : true))
@@ -311,7 +379,7 @@ export function commandGround(ctx: GeneralContext): GeneralPlan {
             if (left.length <= 1 && adjacency[f.sectorIndex].some(n => at(n, enemy).length && n !== t.idx)) continue;
             go.push(f);
             sum += power([f]) * STANCE_EDGE;
-            if (sum / t.def >= ENOUGH_ODDS) break;
+            if (sum / t.def >= p.enoughOdds) break;
         }
         if (!go.length || sum / t.def < want) continue;
         for (const f of go) { order(f, t.idx, 'AGGRESSIVE_ASSAULT'); committed.add(f.id); }
@@ -355,10 +423,10 @@ export function commandGround(ctx: GeneralContext): GeneralPlan {
         }
     }
     const avgOrg = own.length ? own.reduce((s, f) => s + (f.organization ?? 100), 0) / own.length : 100;
-    if (avgOrg < 55 && !callInBlocked(board, side, 'rally', -1)) callIns.push({ kind: 'rally', sector: -1 });
+    if (avgOrg < p.rallyBelowOrg && !callInBlocked(board, side, 'rally', -1)) callIns.push({ kind: 'rally', sector: -1 });
     const outnumbered = own
         .map(f => f.sectorIndex)
-        .find(idx => power(at(idx, enemy)) > power(at(idx, side)) * 1.5);
+        .find(idx => power(at(idx, enemy)) > power(at(idx, side)) * p.smokeAt);
     if (outnumbered != null && !callInBlocked(board, side, 'smoke', outnumbered)) callIns.push({ kind: 'smoke', sector: outnumbered });
     // The defender blows the roads in front of enemy armour and guns, so they
     // crawl instead of rolling: a road district of ours with heavy enemy next to it.

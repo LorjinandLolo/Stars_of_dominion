@@ -155,6 +155,11 @@ export interface DistrictWarState {
      * defending player's first formation or plan order.
      */
     defenderAuto?: boolean;
+    /**
+     * The general each player picked (lib/ai/ground-general.ts temperaments);
+     * absent sides get war-ai DEFAULT_PLAYER_GENERAL. AI sides ignore it.
+     */
+    generals?: Partial<Record<'attacker' | 'defender', 'aggressive' | 'defensive' | 'logistical'>>;
     /** The weather the next cycle is fought in (chaos.ts rollWeather). */
     weather?: import('./chaos').WeatherState;
     /** What the last resolved cycle did, beat by beat (battle-beats.ts). Display only. */

@@ -39,6 +39,7 @@ import { grantStarterKits } from '../lib/start/starter-kit';
 import { CRASH_SPEED, crashCost } from '../lib/tech/crash-program';
 import { MAX_QUEUE, fillSlotsFromQueue, researchPath } from '../lib/tech/queue';
 import { REFORM_COHESION_SHOCK, applyReform } from '../lib/tech/reform';
+import { PLAYER_TEMPERAMENTS } from '../lib/ai/ground-general';
 import { QUICK_BUILD_SECONDS } from '../lib/construction/build-time';
 import { DEED_AGENTS_RECRUITED, DEED_OPS_LAUNCHED } from '../lib/tech/deed-metrics';
 import { outpostBombarded, outpostCaptured, outpostOrder, surfaceLocked, tickOutposts } from '../lib/outposts/outpost-service';
@@ -2322,6 +2323,7 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
                 formation.redeploying = true;
                 formation.moveTo = null;
                 formation.planId = null;
+                formation.playerHeld = true; // the general leaves it until it arrives
                 console.log(`[Order] ${factionId} redeploys ${formation.unitType} ${formation.id} to district ${payload.sectorIndex} (${route.length} stages)`);
                 break;
             }
@@ -2331,6 +2333,7 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             if (payload.queue) {
                 formation.path = [...(formation.path ?? []), payload.sectorIndex];
                 formation.redeploying = false;
+                formation.playerHeld = true;
                 console.log(`[Order] ${factionId} queues ${formation.unitType} ${formation.id} via district ${payload.sectorIndex} (${formation.path.length} waypoints)`);
                 break;
             }
@@ -2347,6 +2350,7 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             formation.path = [];
             formation.redeploying = false;
             formation.planId = null; // a manual order overrides the plan
+            formation.playerHeld = true; // and the player's general (lib/ai/war-ai.ts)
             console.log(`[Order] ${factionId} orders ${formation.unitType} ${formation.id} to district ${payload.sectorIndex}`);
             break;
         }
@@ -2485,12 +2489,36 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
         case 'MIL_SET_GROUND_TACTIC': {
             const planet = world.construction.planets.get(payload.planetId);
             if (planet && planet.siege) {
-                if (planet.siege.attackerEmpireId === factionId) {
-                    planet.siege.attackerState.activeAttackerTactic = payload.tacticId as TacticalStanceId;
-                } else if (planet.siege.defenderEmpireId === factionId) {
-                    planet.siege.defenderState.activeDefenderTactic = payload.tacticId as TacticalStanceId;
+                const side = planet.siege.attackerEmpireId === factionId ? 'attacker'
+                    : planet.siege.defenderEmpireId === factionId ? 'defender' : null;
+                if (side === 'attacker') planet.siege.attackerState.activeAttackerTactic = payload.tacticId as TacticalStanceId;
+                if (side === 'defender') planet.siege.defenderState.activeDefenderTactic = payload.tacticId as TacticalStanceId;
+                // The player's general keeps this posture for the cycle (lib/ai/war-ai.ts).
+                if (side) {
+                    const s: any = planet.siege;
+                    s.playerTacticCycle = { ...(s.playerTacticCycle ?? {}), [side]: s.cycleCount };
                 }
             }
+            break;
+        }
+
+        case 'MIL_SET_GENERAL': {
+            // payload: { planetId, temperament } — who fights the player's side
+            // of this ground war when they do not (lib/ai/ground-general.ts).
+            const planet: any = world.construction.planets.get(payload.planetId);
+            const war = planet?.siege?.districts;
+            const side = planet?.siege?.attackerEmpireId === factionId ? 'attacker'
+                : planet?.siege?.defenderEmpireId === factionId ? 'defender' : null;
+            if (!war || !side) {
+                recordOrderFailure(world, factionId, actionId, 'You have no ground war on that world.');
+                break;
+            }
+            if (!(PLAYER_TEMPERAMENTS as readonly string[]).includes(payload.temperament)) {
+                recordOrderFailure(world, factionId, actionId, 'Choose an aggressive, defensive or logistical general.');
+                break;
+            }
+            war.generals = { ...(war.generals ?? {}), [side]: payload.temperament };
+            console.log(`[Order] ${factionId} puts a ${payload.temperament} general in command on ${planet.name}.`);
             break;
         }
 

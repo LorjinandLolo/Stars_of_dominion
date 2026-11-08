@@ -55,6 +55,11 @@ export interface Formation {
     organization?: number;
     /** Moving by rail: fast and far, but arrives disorganised and vulnerable. */
     redeploying?: boolean;
+    /**
+     * The player ordered this piece and its march is not done: the player's
+     * general (lib/ai/war-ai.ts) leaves it alone until it is.
+     */
+    playerHeld?: boolean;
     /** Battle-plan assignment, if any (see battle-plans.ts). */
     planId?: string | null;
     /** True when the formation has no path home: encircled and starving. */
