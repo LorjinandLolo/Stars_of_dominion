@@ -111,6 +111,7 @@ say('\n[2] Temperament');
 {
     const measure = (temperament: string) => {
         let assaults = 0;
+        let rounds = 0; // a war that ends early (the will to fight broke) has fewer rounds to assault in
         let attackerLosses = 0;
         for (let r = 0; r < RUNS; r++) {
             const planet = invade();
@@ -118,19 +119,21 @@ say('\n[2] Temperament');
             executeOrder(world, 'MIL_SET_GENERAL', { planetId: planet.id, temperament }, A);
             const war = planet.siege.districts;
             const men0 = war.formations.filter((f: Formation) => f.side === 'attacker').reduce((s: number, f: Formation) => s + f.strength, 0);
-            for (let c = 0; c < 6 && planet.siege; c++) {
+            for (let c = 0; c < 10 && planet.siege; c++) {
                 cycle(planet);
+                rounds++;
                 if (/^Assault/.test(planet.siege?.districts?.aiIntent?.attacker ?? '')) assaults++;
             }
             const live = planet.siege?.districts?.formations ?? [];
             attackerLosses += men0 - live.filter((f: Formation) => f.side === 'attacker').reduce((s: number, f: Formation) => s + f.strength, 0);
         }
-        return { assaults, attackerLosses };
+        return { assaults, rounds, attackerLosses };
     };
     const aggressive = measure('aggressive');
     const defensive = measure('defensive');
-    check('an aggressive general attacks more often than a defensive one', aggressive.assaults > defensive.assaults,
-        `${aggressive.assaults} vs ${defensive.assaults} assault cycles over ${RUNS} wars`);
+    const rate = (m: { assaults: number; rounds: number }) => m.assaults / Math.max(1, m.rounds);
+    check('an aggressive general attacks more often than a defensive one', rate(aggressive) > rate(defensive),
+        `${aggressive.assaults} of ${aggressive.rounds} rounds vs ${defensive.assaults} of ${defensive.rounds} over ${RUNS} wars`);
     check('and pays for it in men', aggressive.attackerLosses > defensive.attackerLosses,
         `${Math.round(aggressive.attackerLosses)} vs ${Math.round(defensive.attackerLosses)} lost`);
 }

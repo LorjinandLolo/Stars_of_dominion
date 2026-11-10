@@ -19,6 +19,7 @@ import { classifyStar, factionColor } from './starVisuals';
 import { bodySummary } from '@/components/planet/bodyVisuals';
 import NativesPanel from './NativesPanel';
 import CampPanel from './CampPanel';
+import CapitalPanel, { CapitalBadge, useExpectedFight } from './CapitalPanel';
 import DoomsdayPanel from './DoomsdayPanel';
 import { SIEGE_CYCLE_TICKS, TICK_REAL_SECONDS } from '@/lib/combat/siege/siege-pacing';
 import { surfaceGuns, gunTargetOf, GUN_TARGETS, GUN_TARGET_LABEL, GUN_TARGET_HINT } from '@/lib/combat/surface-guns';
@@ -196,6 +197,8 @@ function PlanetCard({
     // it is and whether you can settle it. The full card (stability of nobody,
     // a UNITS button with no units) made a six-world system a long scroll.
     // A world with a native people always gets the full card: there is someone to deal with.
+    // What an invader should expect here (lib/combat/siege/will.ts); null for an unowned world.
+    const expected = useExpectedFight(isOwnedByPlayer ? null : planet);
     const compact = isNeutral && !selectedFleetId && !planet.siege && !isOrbitedByFleet && armiesPresent === 0 && !planet.natives;
     if (compact) {
         return (
@@ -276,6 +279,7 @@ function PlanetCard({
 
                     {/* Owner pip */}
                     <div className="flex items-center gap-1 flex-shrink-0">
+                        <CapitalBadge planet={planet} />
                         {isOrbitedByFleet && (
                             <div className="flex items-center gap-0.5 text-[9px] font-bold text-indigo-400 bg-indigo-900/40 px-1.5 py-0.5 rounded border border-indigo-500/30">
                                 <Anchor size={8} />
@@ -419,11 +423,11 @@ function PlanetCard({
                     {isOrbitedByFleet && !isOwnedByPlayer && !planet.siege && (
                         <button
                             onClick={(e) => { e.stopPropagation(); onSiege(planet.id); }}
-                            title={isNeutral ? 'Land the troops aboard on this empty world. If an enemy army already stands here, the ground is contested.' : 'Invade this world'}
+                            title={isNeutral ? 'Land the troops aboard on this empty world. If an enemy army already stands here, the ground is contested.' : expected ? `Invade this world. ${expected.label}: ${expected.detail}` : 'Invade this world'}
                             className="flex-1 py-1 bg-red-700/20 hover:bg-red-700/35 border border-red-500/30 rounded text-[9px] text-red-400 font-bold transition-all flex items-center justify-center gap-1 animate-pulse hover:animate-none"
                         >
                             <Swords size={9} />
-                            {isNeutral ? 'LAND TROOPS' : 'INVASION'}
+                            {isNeutral ? 'LAND TROOPS' : expected ? `INVADE · ${expected.label.toUpperCase()}` : 'INVASION'}
                         </button>
                     )}
 
@@ -613,6 +617,8 @@ function PlanetCard({
                 {planet.natives && <NativesPanel planet={planet} playerFactionId={playerFactionId} />}
                 {/* Camp worlds (lib/camps): run one, or send people to it */}
                 {isOwnedByPlayer && <CampPanel planet={planet} />}
+                {/* Capital worlds (lib/government/capitals.ts) */}
+                {isOwnedByPlayer && !planet.siege && <CapitalPanel planet={planet} />}
                 {/* Terror bombing, glassing, the World Breaker (lib/combat/planet-ruin.ts) */}
                 <DoomsdayPanel planet={planet} />
 

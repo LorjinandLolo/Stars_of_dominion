@@ -160,6 +160,14 @@ export interface DistrictWarState {
      * absent sides get war-ai DEFAULT_PLAYER_GENERAL. AI sides ignore it.
      */
     generals?: Partial<Record<'attacker' | 'defender', 'aggressive' | 'defensive' | 'logistical'>>;
+    /** Command points each side has spent in the round being planned (command-orders.ts). Served per side. */
+    command?: Partial<Record<'attacker' | 'defender', import('./command-orders').CommandBudget>>;
+    /** Main efforts, feints and braces not yet played. Served per side. */
+    commandOrders?: import('./command-orders').CommandOrder[];
+    /** Where each side is visibly preparing a blow for the round being planned: real or feint, nobody can tell. */
+    massing?: Array<{ side: 'attacker' | 'defender'; sector: number }>;
+    /** The last round's orders, all shown: who read whom. */
+    commandReport?: import('./command-orders').CommandReport;
     /** The weather the next cycle is fought in (chaos.ts rollWeather). */
     weather?: import('./chaos').WeatherState;
     /** What the last resolved cycle did, beat by beat (battle-beats.ts). Display only. */

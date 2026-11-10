@@ -41,6 +41,15 @@ import { MAX_QUEUE, fillSlotsFromQueue, researchPath } from '../lib/tech/queue';
 import { REFORM_COHESION_SHOCK, applyReform } from '../lib/tech/reform';
 import { PLAYER_TEMPERAMENTS } from '../lib/ai/ground-general';
 import { GROUND_HANDS_ON, fastForward, markHandsOn, markReady, shouldResolveEarly, sideOf } from '../lib/combat/siege/ready';
+import { isBroken, nextWill, openingWill, willChange, type Commander, type SiegeWill, type WillCycle } from '../lib/combat/siege/will';
+import {
+    COMMAND_HABITS, COMMAND_LABEL, autoOrders, cancelOrder, commandBlocked, commandBuffs, gaveOrders, placeOrder,
+    resolveCommand, spendPoint, takeCommand, type CommandKind,
+} from '../lib/combat/siege/command-orders';
+import {
+    MOVE_CAPITAL_COHESION_SHOCK, SECTOR_CAPITAL_FORTIFICATION, capitalRank, foundSectorCapitalBlocked, isSeat,
+    moveCapitalBlocked, moveSeat, relocateFallenSeat,
+} from '../lib/government/capitals';
 import { QUICK_BUILD_SECONDS } from '../lib/construction/build-time';
 import { DEED_AGENTS_RECRUITED, DEED_OPS_LAUNCHED } from '../lib/tech/deed-metrics';
 import { outpostBombarded, outpostCaptured, outpostOrder, surfaceLocked, tickOutposts } from '../lib/outposts/outpost-service';
@@ -1511,7 +1520,7 @@ function recordSiegeCapture(
     planet: any,
     siege: any,
     surfaceHeld: number,
-    manner: 'capital_district' | 'occupation',
+    manner: 'capital_district' | 'occupation' | 'capitulation',
 ): void {
     chronicle.record(world, {
         type: 'battle_resolved',
@@ -2319,6 +2328,10 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
                 recordOrderFailure(world, factionId, actionId, 'That formation is not yours to command.');
                 break;
             }
+            // Taking pieces off the general costs one command point for the
+            // round, however many are moved (command-orders.ts).
+            const noCommand = takeCommand(siege.districts, side, siege.cycleCount + 1);
+            if (noCommand) { recordOrderFailure(world, factionId, actionId, noCommand); break; }
             const surf = generateSurface(planet.id, planet.planetType, planet.tags);
 
             if (payload.redeploy) {
@@ -2557,7 +2570,89 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             const at = Number(payload.sectorIndex ?? -1);
             const why = callInBlocked({ surface: surf, war, orbit: siege.orbit, nextCycle: siege.cycleCount + 1 }, side, kind, at);
             if (why) { recordOrderFailure(world, factionId, actionId, why); break; }
+            if (!spendPoint(war, side, siege.cycleCount + 1)) { recordOrderFailure(world, factionId, actionId, 'No command points left this round.'); break; }
             queueCallIn(war, side, kind, at, siege.cycleCount + 1);
+            break;
+        }
+
+        case 'GOV_FOUND_SECTOR_CAPITAL': {
+            // payload: { planetId } — lib/government/capitals.ts. Credits, metals
+            // and political capital were charged above; a refusal gives them back.
+            const planet: any = world.construction.planets.get(payload.planetId);
+            const why = foundSectorCapitalBlocked(world, factionId, planet);
+            if (why) {
+                refundOrderCost(world, factionId, actionId);
+                recordOrderFailure(world, factionId, actionId, why);
+                break;
+            }
+            planet.capitalRank = 'sector';
+            // A capital is garrisoned and walled as one.
+            if (!planet.garrison) planet.garrison = defaultGarrison(planet, factionId, {}, SECTOR_CAPITAL_FORTIFICATION);
+            planet.garrison.fortificationLevel = Math.max(planet.garrison.fortificationLevel ?? 0, SECTOR_CAPITAL_FORTIFICATION);
+            fireNotification({
+                id: `sector-capital-${planet.id}-${world.nowSeconds}`,
+                factionId,
+                category: 'construction',
+                priority: 'normal',
+                title: 'Sector capital founded',
+                body: `${planet.name} is now a sector capital. Worlds near it are governed from there, and its garrison will fight far longer for it.`,
+                createdAt: new Date().toISOString(),
+                read: false,
+            });
+            console.log(`[Order] ${factionId} raises ${planet.name} to a sector capital.`);
+            break;
+        }
+
+        case 'GOV_MOVE_CAPITAL': {
+            // payload: { planetId } — the seat of government moves to a sector
+            // capital; the old seat stays a capital. Every world feels the upheaval.
+            const planet: any = world.construction.planets.get(payload.planetId);
+            const why = moveCapitalBlocked(world, factionId, planet);
+            if (why) {
+                refundOrderCost(world, factionId, actionId);
+                recordOrderFailure(world, factionId, actionId, why);
+                break;
+            }
+            const oldSeat = moveSeat(world, factionId, planet);
+            const faction: any = world.economy.factions.get(factionId);
+            if (faction) faction.capitalMovedAt = world.nowSeconds;
+            for (const record of world.planetCohesion?.values() ?? []) {
+                if (record.factionId === factionId) record.cohesion = Math.max(0, record.cohesion - MOVE_CAPITAL_COHESION_SHOCK);
+            }
+            fireNotification({
+                id: `seat-moved-${factionId}-${world.nowSeconds}`,
+                factionId,
+                category: 'crisis',
+                priority: 'normal',
+                title: 'The seat of government moves',
+                body: `The government now sits at ${planet.name}${oldSeat ? `; ${oldSeat.name} remains a sector capital` : ''}. Every world feels the upheaval for a while.`,
+                createdAt: new Date().toISOString(),
+                read: false,
+            });
+            console.log(`[Order] ${factionId} moves the seat of government to ${planet.name}.`);
+            break;
+        }
+
+        case 'MIL_COMMAND_ORDER': {
+            // payload: { planetId, kind, sectorIndex } or { planetId, cancel: orderId }
+            // Main effort, feint, brace (lib/combat/siege/command-orders.ts).
+            const planet: any = world.construction.planets.get(payload.planetId);
+            const siege = planet?.siege;
+            const war = siege?.districts;
+            const side = siege ? sideOf(siege, factionId) : null;
+            if (!side || !war?.formations?.length) { recordOrderFailure(world, factionId, actionId, 'You have no ground war on that world.'); break; }
+            const round = siege.cycleCount + 1;
+            if (payload.cancel) {
+                if (!cancelOrder(war, side, String(payload.cancel), round)) recordOrderFailure(world, factionId, actionId, 'That order can no longer be taken back.');
+                break;
+            }
+            const kind = payload.kind as CommandKind;
+            const at = Number(payload.sectorIndex);
+            const surf = generateSurface(planet.id, planet.planetType, planet.tags);
+            const why = commandBlocked(surf, war, side, kind, at, round);
+            if (why) { recordOrderFailure(world, factionId, actionId, why); break; }
+            placeOrder(war, side, kind, at, round);
+            console.log(`[Order] ${factionId}: ${COMMAND_LABEL[kind].toLowerCase()} at district ${at} on ${planet.name}.`);
             break;
         }
 
@@ -7130,7 +7225,29 @@ function capturePlanet(world: GameWorldState, planet: any, attackerId: string, l
     // ownerId is overwritten — the previous owner is what makes spoils meaningful.
     absorbConqueredTechnology(world, attackerId, previousOwnerId, planet, world.nowSeconds);
 
+    // A capital's rank belongs to the empire that gave it; the conqueror takes
+    // a world. If it was the seat and a sector capital still stands, the
+    // government flees there (lib/government/capitals.ts).
+    const wasSeat = !!previousOwnerId && isSeat(world, planet);
+    delete planet.capitalRank;
+
     planet.ownerId = attackerId;
+    if (wasSeat) {
+        const refuge = relocateFallenSeat(world, previousOwnerId, planet.systemId);
+        if (refuge) {
+            console.log(`[Tick Worker] ${previousOwnerId}: the seat at ${planet.name} fell; the government moves to ${refuge.name}.`);
+            fireNotification({
+                id: `seat-relocated-${previousOwnerId}-${world.nowSeconds}`,
+                factionId: previousOwnerId,
+                category: 'crisis',
+                priority: 'urgent',
+                title: 'THE GOVERNMENT FLEES',
+                body: `${planet.name} has fallen. The government has moved to ${refuge.name}, which is now the seat.`,
+                createdAt: new Date().toISOString(),
+                read: false,
+            });
+        }
+    }
     planet.isOccupied = false;
     // An outpost goes with its world: crises end, prisoners there go free or change keepers.
     try { outpostCaptured(world, planet, previousOwnerId, attackerId); } catch (e: any) { console.warn('[Tick Worker] outpostCaptured failed:', e.message); }
@@ -7824,6 +7941,30 @@ function seedArrivals(
     return men;
 }
 
+/**
+ * Will to fight (lib/combat/siege/will.ts) for a planetary battle between an
+ * invader and a world's owner. Field battles on empty ground, native wars and
+ * camp revolts end their own way and carry none.
+ */
+function ensureWill(world: GameWorldState, planet: any, siege: any): SiegeWill | null {
+    if (siege.contested || siege.nativeWar || siege.campRevolt) return null;
+    const war = siege.districts;
+    if (!war?.formations?.length) return null;
+    if (siege.will) return siege.will;
+    const surface = generateSurface(planet.id, planet.planetType, planet.tags);
+    const points: Strongpoint[] = war.strongpoints ?? computeStrongpoints(surface, planet, war);
+    const defenderId = siege.defenderEmpireId;
+    const commander: Commander = isPseudoEmpireId(defenderId) ? 'irregulars'
+        : sideGeneral(world, war, 'defender', defenderId)?.human ? 'player' : 'empire_ai';
+    siege.will = openingWill({
+        fortificationLevel: siege.defenderState?.fortificationLevel ?? 0,
+        strongpoints: points.filter(p => p.active && p.holder === 'defender').map(p => p.kind),
+        capitalRank: capitalRank(world, planet),
+        commander,
+    });
+    return siege.will;
+}
+
 export function processSieges(world: GameWorldState) {
     for (const planet of world.construction.planets.values()) {
         const siege = planet.siege;
@@ -7832,6 +7973,7 @@ export function processSieges(world: GameWorldState) {
         const cycleBefore = siege.cycleCount;
 
         const nameOfEmpire = (id: string) => empireName(world, id);
+        ensureWill(world, planet, siege);
 
         // What is in orbit decides what falls on the board this tick — and
         // whether the beachhead eats. A change of hands overhead is news to
@@ -8057,7 +8199,17 @@ export function processSieges(world: GameWorldState) {
                 {
                     const answered = applyMoments(surface, war, war.formations, war.moments ?? [], cycleNo);
                     const landed = applyCallIns(war, war.formations, cycleNo);
-                    buffs.push(...answered.buffs, ...landed.buffs);
+                    // The duel: a side that gave no command order this round
+                    // gets its general's, then the orders in effect lend their weight.
+                    // Its own dice: the general's bluffing must not change how the rest of the round rolls.
+                    let duelSeed = ((cycleNo + 104729) * 2246822519 + updatedSiege.tickCount) >>> 0;
+                    const duelRng = () => { duelSeed = (duelSeed * 1664525 + 1013904223) >>> 0; return duelSeed / 0xffffffff; };
+                    for (const side of ['attacker', 'defender'] as const) {
+                        if (gaveOrders(war, side, cycleNo)) continue;
+                        const temperament = sideGeneral(world, war, side, side === 'attacker' ? updatedSiege.attackerEmpireId : updatedSiege.defenderEmpireId)?.temperament ?? 'balanced';
+                        autoOrders(surface, war, side, cycleNo, COMMAND_HABITS[temperament], duelRng);
+                    }
+                    buffs.push(...answered.buffs, ...landed.buffs, ...commandBuffs(war, cycleNo));
                     // Call-ins are seen by both sides; decisions only by whoever made them.
                     res.log.push(...landed.log);
                     chaosEvents.push(...answered.events);
@@ -8327,6 +8479,77 @@ export function processSieges(world: GameWorldState) {
                         { strongpoint: now }, nameOfEmpire);
                 }
 
+                // Will to fight: what the round cost each side's resolve.
+                const will = ensureWill(world, planet, updatedSiege);
+                if (will) {
+                    const changed = war.strongpoints.filter(now => {
+                        const before = pointsBefore.find(p => p.sectorIndex === now.sectorIndex && p.kind === now.kind);
+                        return before && before.holder !== now.holder;
+                    });
+                    const orbitHolder = updatedSiege.orbit?.holder;
+                    // The most men each side has had here: what "bled white" is measured against.
+                    const peak = ((updatedSiege as any).willPeak ??= { attacker: 0, defender: 0 }) as Record<'attacker' | 'defender', number>;
+                    peak.attacker = Math.max(peak.attacker, menBefore.attacker, a.total);
+                    peak.defender = Math.max(peak.defender, menBefore.defender, d.total);
+                    const willCycles: Record<'attacker' | 'defender', WillCycle> = {
+                        attacker: {
+                            side: 'attacker',
+                            lossShare: menBefore.attacker > 0 ? menLost('attacker') / menBefore.attacker : 0,
+                            remainingShare: peak.attacker > 0 ? a.total / peak.attacker : 1,
+                            captured: res.captured.length,
+                            lost: res.liberated.length,
+                            repulsed: reports.filter(r => !r.captured && r.holder === 'defender').length,
+                            stoodFirm: reports.filter(r => !r.captured && r.holder === 'attacker').length,
+                            strongpointsLost: changed.filter(p => p.holder === 'defender').map(p => p.kind),
+                            strongpointsTaken: changed.filter(p => p.holder === 'attacker').map(p => p.kind),
+                            encircledShare: sides.attacker.encircledShare,
+                            supplied: (updatedSiege.attackerState.cutOffCycles ?? 0) === 0,
+                            capitalOccupied: false,
+                            fought: fought.size > 0,
+                        },
+                        defender: {
+                            side: 'defender',
+                            lossShare: menBefore.defender > 0 ? menLost('defender') / menBefore.defender : 0,
+                            remainingShare: peak.defender > 0 ? d.total / peak.defender : 1,
+                            captured: res.liberated.length,
+                            lost: res.captured.length,
+                            repulsed: reports.filter(r => !r.captured && r.holder === 'attacker').length,
+                            stoodFirm: reports.filter(r => !r.captured && r.holder === 'defender').length,
+                            strongpointsLost: changed.filter(p => p.holder === 'attacker').map(p => p.kind),
+                            strongpointsTaken: changed.filter(p => p.holder === 'defender').map(p => p.kind),
+                            encircledShare: sides.defender.encircledShare,
+                            supplied: orbitHolder !== 'attacker' || !!updatedSiege.orbit?.shieldUp,
+                            capitalOccupied: capitalTaken(war),
+                            fought: fought.size > 0,
+                        },
+                    };
+                    (updatedSiege as any).willReport = {
+                        cycle: cycleNo,
+                        attacker: willChange(willCycles.attacker),
+                        defender: willChange(willCycles.defender),
+                    };
+                    will.attacker = nextWill(will.attacker, willCycles.attacker);
+                    will.defender = nextWill(will.defender, willCycles.defender);
+                }
+
+                // Every order of the round is shown, and reading the enemy
+                // (or being fooled by them) moves each side's will.
+                {
+                    const duel = resolveCommand(war, cycleNo);
+                    if (will) {
+                        for (const side of ['attacker', 'defender'] as const) {
+                            const swing = duel.will[side].reduce((s, r) => s + r.delta, 0);
+                            if (!duel.will[side].length) continue;
+                            will[side] = { max: will[side].max, value: Math.max(0, Math.min(will[side].max, will[side].value + swing)) };
+                            const rep = (updatedSiege as any).willReport?.[side];
+                            if (rep) {
+                                rep.delta += swing;
+                                rep.reasons.push(...duel.will[side]);
+                            }
+                        }
+                    }
+                }
+
                 // The cycle as it will be replayed on the board, and the
                 // decisions it leaves each commander before the next one.
                 war.lastReport = { cycle: cycleNo, at: world.nowSeconds, districts: reports, events: chaosEvents, weather: weatherKind };
@@ -8475,6 +8698,33 @@ export function processSieges(world: GameWorldState) {
             // counter-attack, and it falls at once.
             // Contested ground has no government to topple: it ends when one
             // side has nobody left (resolveContestCycle), never at a district.
+            // One army has had enough. The defender breaking is checked first:
+            // an invader who breaks the garrison in the same round has won.
+            const brokenWill: SiegeWill | undefined = (updatedSiege as any).will;
+            if (brokenWill && isBroken(brokenWill.defender)) {
+                updatedSiege.battleLog.push({
+                    cycle: updatedSiege.cycleCount,
+                    message: 'The garrison has had enough. Its commanders ask for terms and lay down their arms.',
+                    event: 'CAPITULATION',
+                });
+                console.log(`[Tick Worker] ${planet.name}: the garrison's will broke; it capitulates to ${updatedSiege.attackerEmpireId}.`);
+                capturePlanet(world, planet, updatedSiege.attackerEmpireId, `THE GARRISON CAPITULATES (${share}% of surface held)`);
+                recordSiegeCapture(world, planet, updatedSiege, share, 'capitulation');
+                continue;
+            }
+            if (brokenWill && isBroken(brokenWill.attacker)) {
+                const canLift = canCrossOrbit(updatedSiege.orbit, 'attacker');
+                const lift = canLift
+                    ? [...world.movement.fleets.values()].find((f: any) =>
+                        f.factionId === updatedSiege.attackerEmpireId && f.currentSystemId === planet.systemId
+                        && !f.destinationSystemId && isFleetOperational(f))
+                    : undefined;
+                console.log(`[Tick Worker] ${planet.name}: the invasion's will broke${lift ? '; survivors fall back to the fleet' : '; no fleet to lift the survivors'}.`);
+                (updatedSiege as any).brokeWill = 'attacker';
+                endSiegeDefenderHolds(world, planet, updatedSiege, 'ATTACKER_COLLAPSE', lift);
+                continue;
+            }
+
             const capitalLost = capitalTaken(war) && !updatedSiege.contested;
             if (capitalLost) {
                 war.capitalHeldCycles = (war.capitalHeldCycles ?? 0) + 1;

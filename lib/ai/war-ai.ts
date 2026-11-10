@@ -1048,6 +1048,8 @@ export function aiCommandGroundWars(world: GameWorldState): void {
             }
             const board = { surface, war, orbit: siege.orbit, nextCycle: siege.cycleCount + 1 };
             for (const c of plan.callIns) {
+                // The general's own support runs on its cooldowns, not on command
+                // points: those are for what the player does personally.
                 if (!callInBlocked(board, side, c.kind, c.sector)) queueCallIn(war, side, c.kind, c.sector, siege.cycleCount + 1);
             }
             (war as any).aiIntent = { ...((war as any).aiIntent ?? {}), [side]: plan.intent };

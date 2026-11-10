@@ -28,7 +28,7 @@ export const AWAY_CYCLES = 2;
 /** Ground orders that show a player is at the board. */
 export const GROUND_HANDS_ON = new Set([
     'MIL_MOVE_FORMATION', 'MIL_SET_GROUND_TACTIC', 'MIL_SET_GENERAL', 'MIL_GROUND_CALL_IN',
-    'MIL_GROUND_MOMENT', 'MIL_BATTLE_PLAN', 'MIL_AIR_DROP', 'MIL_GROUND_READY',
+    'MIL_GROUND_MOMENT', 'MIL_BATTLE_PLAN', 'MIL_AIR_DROP', 'MIL_GROUND_READY', 'MIL_COMMAND_ORDER',
 ]);
 
 interface ReadyState {

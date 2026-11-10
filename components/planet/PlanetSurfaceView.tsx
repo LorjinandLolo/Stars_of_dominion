@@ -25,6 +25,7 @@ import type { CityTier } from './CityScenery';
 import WarHud from './WarHud';
 import { callInTargets, type GroundAim } from './GroundCommandPanel';
 import { CALL_INS } from '@/lib/combat/siege/call-ins';
+import { COMMAND_LABEL, commandTargets, ordersOf } from '@/lib/combat/siege/command-orders';
 import { canDropOn } from '@/lib/combat/siege/air-drop';
 import { controllerOf } from '@/lib/combat/siege/district-front';
 import { veteranLevel, VET_LABEL, type Formation } from '@/lib/combat/siege/formations';
@@ -203,13 +204,20 @@ export default function PlanetSurfaceView() {
         : planet.siege.defenderEmpireId === playerFactionId ? 'defender' : null;
     const aimTargets = React.useMemo<number[]>(() => {
         if (!aim || !surface || !aimWar || !aimSide) return [];
+        if (aim.type === 'command') return commandTargets(surface, aimWar, aimSide, aim.kind);
         if (aim.type === 'call_in') return callInTargets(planet, surface, aimWar, aimSide, aim.kind);
         // A drop goes behind the line: any land the invader does not hold yet.
         return surface.sectors.filter(s => canDropOn(surface, s.index) && controllerOf(aimWar, s.index) !== 'attacker').map(s => s.index);
     }, [aim, surface, aimWar, aimSide, planet]);
     const fireAim = (sectorIndex: number) => {
         if (!aim || !planet) return;
-        if (aim.type === 'call_in') {
+        if (aim.type === 'command') {
+            dispatchOrder({
+                actionId: 'MIL_COMMAND_ORDER', factionId: playerFactionId || 'PLAYER_FACTION',
+                payload: { planetId: planet.id, kind: aim.kind, sectorIndex },
+                label: `${COMMAND_LABEL[aim.kind]} at district ${sectorIndex}`,
+            });
+        } else if (aim.type === 'call_in') {
             dispatchOrder({
                 actionId: 'MIL_GROUND_CALL_IN', factionId: playerFactionId || 'PLAYER_FACTION',
                 payload: { planetId: planet.id, kind: aim.kind, sectorIndex },
@@ -803,6 +811,45 @@ export default function PlanetSurfaceView() {
                             />
                         )}
 
+                        {/* The duel on the board: where the enemy is visibly massing for
+                            this round (blow or bluff, nobody can tell), and your own
+                            orders still to be played. */}
+                        {aimWar && aimSide && (() => {
+                            const round = (planet.siege?.cycleCount ?? 0) + 1;
+                            const enemyMassing = ((aimWar.massing ?? []) as Array<{ side: string; sector: number }>).filter(m => m.side !== aimSide);
+                            const mine = ordersOf(aimWar, aimSide);
+                            return (
+                                <g pointerEvents="none">
+                                    {enemyMassing.map(m => {
+                                        const c = geo.centroids[m.sector];
+                                        if (!c) return null;
+                                        return (
+                                            <g key={`mass-${m.sector}`}>
+                                                <path d={geo.paths[m.sector]} fill="none" stroke="#fb7185" strokeWidth={3} strokeDasharray="10 6" className="ps-mass" />
+                                                <circle cx={c[0]} cy={c[1] - 26} r={9} fill="#020617" fillOpacity={0.9} stroke="#fb7185" strokeWidth={1.6} />
+                                                <text x={c[0]} y={c[1] - 22} textAnchor="middle" fontSize={12} fontWeight="bold" fill="#fda4af" fontFamily="monospace">!</text>
+                                            </g>
+                                        );
+                                    })}
+                                    {mine.map(o => {
+                                        const c = geo.centroids[o.sector];
+                                        if (!c) return null;
+                                        const color = o.kind === 'brace' ? '#7dd3fc' : '#fbbf24';
+                                        return (
+                                            <g key={o.id} opacity={o.active === round ? 1 : 0.7}>
+                                                <path d={geo.paths[o.sector]} fill="none" stroke={color} strokeWidth={2.4}
+                                                    strokeDasharray={o.kind === 'feint' ? '3 5' : o.active === round ? undefined : '12 5'} />
+                                                <circle cx={c[0] + 22} cy={c[1] - 22} r={9} fill="#020617" fillOpacity={0.9} stroke={color} strokeWidth={1.6} />
+                                                <text x={c[0] + 22} y={c[1] - 18.5} textAnchor="middle" fontSize={10} fontWeight="bold" fill={color} fontFamily="monospace">
+                                                    {o.kind === 'main' ? 'M' : o.kind === 'feint' ? 'F' : 'B'}
+                                                </text>
+                                            </g>
+                                        );
+                                    })}
+                                </g>
+                            );
+                        })()}
+
                         {/* Aiming support: every district it can hit is lit; a
                             click sends it there. Drawn over the pieces so the
                             whole district is the target. */}
@@ -818,7 +865,7 @@ export default function PlanetSurfaceView() {
                                 className="ps-aim cursor-crosshair"
                                 onClick={(e) => { e.stopPropagation(); fireAim(idx); }}
                             >
-                                <title>{aim.type === 'air_drop' ? `Drop on district ${idx}` : `${CALL_INS[aim.kind].label} on district ${idx}`}</title>
+                                <title>{aim.type === 'air_drop' ? `Drop on district ${idx}` : aim.type === 'command' ? `${COMMAND_LABEL[aim.kind]} at district ${idx}` : `${CALL_INS[aim.kind].label} on district ${idx}`}</title>
                             </path>
                         ))}
 
@@ -934,12 +981,14 @@ export default function PlanetSurfaceView() {
                             .ps-marquee { animation: ps-marquee 0.9s linear infinite; }
                             .ps-aim { animation: ps-aim 1.1s ease-in-out infinite; }
                             .ps-aim:hover { fill-opacity: 0.5; }
+                            .ps-mass { animation: ps-mass 1.3s linear infinite; }
+                            @keyframes ps-mass { to { stroke-dashoffset: -16; } }
                             @keyframes ps-aim { 0%,100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.35; } }
                             @keyframes ps-marquee { to { stroke-dashoffset: -11; } }
 
                             @media (prefers-reduced-motion: reduce) {
                                 .ps-supply, .ps-siege, .ps-cloud-a, .ps-cloud-b, .ps-cloud-c,
-                                .bm-smoke, .bm-twinkle, .bm-glow, .bm-spin, .bm-scaffold, .bm-radar, .ps-aim { animation: none; }
+                                .bm-smoke, .bm-twinkle, .bm-glow, .bm-spin, .bm-scaffold, .bm-radar, .ps-aim, .ps-mass { animation: none; }
                             }
                         `}</style>
                     </svg>
@@ -956,7 +1005,7 @@ export default function PlanetSurfaceView() {
                 {planet.siege && aim && (
                     <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-3 py-1.5 rounded border border-amber-400/60 bg-slate-950/95 shadow-xl" role="status">
                         <span className="text-[10px] font-display tracking-[0.12em] text-amber-200 uppercase">
-                            {aim.type === 'air_drop' ? `Air drop · ${aim.men} men` : CALL_INS[aim.kind].label}
+                            {aim.type === 'air_drop' ? `Air drop · ${aim.men} men` : aim.type === 'command' ? COMMAND_LABEL[aim.kind] : CALL_INS[aim.kind].label}
                         </span>
                         <span className="text-[10px] text-slate-300">
                             {aimTargets.length ? 'Click a lit district.' : 'Nothing it can reach right now.'}

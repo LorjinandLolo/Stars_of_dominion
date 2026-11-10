@@ -40,6 +40,9 @@ export const POLITICAL_CAPITAL_COSTS: Record<string, number> = {
     DISCOURSE_VOTE_OPINION: 1,
     // lib/tech/reform.ts: abandoning a doctrine is a bigger act than a war declaration.
     TECH_DOCTRINAL_REFORM: 40,
+    // lib/government/capitals.ts
+    GOV_FOUND_SECTOR_CAPITAL: 30,
+    GOV_MOVE_CAPITAL: 50,
     DISCOURSE_CENSOR_OPINION: 10,
     // Peace is deliberately free: nobody should be priced out of ending a war.
 };

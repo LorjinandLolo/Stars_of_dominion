@@ -19,9 +19,10 @@ import { controllerOf } from '@/lib/combat/siege/district-front';
 import { SIEGE_CYCLE_TICKS, TICK_REAL_SECONDS, cycleRealSeconds } from '@/lib/combat/siege/siege-pacing';
 import type { Strongpoint } from '@/lib/combat/siege/strongpoints';
 import PrisonerPanel from './PrisonerPanel';
-import { MomentCards, RoundDetails, SupportRow, TurnHeadline, type GroundAim } from './GroundCommandPanel';
+import { CommandReveals, CommandRow, MomentCards, RoundDetails, SupportRow, TurnHeadline, type GroundAim } from './GroundCommandPanel';
 import { airDropForce, airDropMen } from '@/lib/combat/siege/air-drop';
 import { isReady } from '@/lib/combat/siege/ready';
+import { willWord, type SiegeWill } from '@/lib/combat/siege/will';
 
 /** The generals a player can put in command (lib/ai/ground-general.ts PLAYER_TEMPERAMENTS). */
 const GENERALS = [
@@ -82,6 +83,8 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
     const myGeneral: string = war?.generals?.[mySideKey] ?? DEFAULT_GENERAL[mySideKey];
     const generalIntent: string | undefined = (war as any)?.aiIntent?.[mySideKey];
     const iAmReady = isReady(siege, mySideKey);
+    const will = (siege as any).will as SiegeWill | undefined;
+    const willReport = (siege as any).willReport as Record<string, any> | undefined;
     // The fleet overhead carrying the most droppable men (Airborne, Special Ops).
     const airDrop = (() => {
         if (!isAttacker || !war) return null;
@@ -171,12 +174,49 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
 
             {powOpen && <PrisonerPanel onClose={() => setPowOpen(false)} />}
 
+            {/* Will to fight: what ends the battle (lib/combat/siege/will.ts).
+                Your own in numbers, with what moved it last round; the
+                enemy's as your scouts would put it. */}
+            {(isAttacker || isDefender) && will && (() => {
+                const mine = will[mySideKey];
+                const theirs = will[mySideKey === 'attacker' ? 'defender' : 'attacker'];
+                const share = mine.max > 0 ? Math.max(0, Math.min(1, mine.value / mine.max)) : 0;
+                const last = willReport?.[mySideKey] as { delta: number; reasons: Array<{ label: string; delta: number }> } | undefined;
+                const color = share > 0.5 ? '#4ade80' : share > 0.25 ? '#fbbf24' : '#f87171';
+                const foeWord = willWord(theirs);
+                const why = last?.reasons?.length
+                    ? last.reasons.map(r => `${r.label} ${r.delta > 0 ? '+' : '−'}${Math.abs(r.delta).toFixed(1)}`).join(' · ')
+                    : 'Nothing moved it last round.';
+                return (
+                    <div className="flex items-center gap-3 px-3 py-1.5 border-b border-slate-900/80 text-[9px] font-display tracking-[0.12em] uppercase text-slate-400"
+                        title={`Will to fight ends the battle: at zero your army ${isAttacker ? 'breaks and falls back to the fleet' : 'lays down its arms and the world is lost'}. Last round: ${why}`}>
+                        <span>Your will</span>
+                        <div className="h-2 w-28 rounded-full bg-slate-800 overflow-hidden border border-slate-700/60">
+                            <div className="h-full transition-[width] duration-700" style={{ width: `${share * 100}%`, backgroundColor: color }} />
+                        </div>
+                        <span className="font-mono text-[10px]" style={{ color }}>{Math.round(mine.value)}/{Math.round(mine.max)}</span>
+                        {last && Math.abs(last.delta) >= 0.05 && (
+                            <span className={`font-mono text-[10px] ${last.delta < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                                {last.delta > 0 ? '+' : '−'}{Math.abs(last.delta).toFixed(1)} last round
+                            </span>
+                        )}
+                        <span className="ml-auto">
+                            Enemy is{' '}
+                            <span className={`font-mono text-[10px] ${foeWord === 'wavering' || foeWord === 'broken' ? 'text-emerald-300' : foeWord === 'shaken' ? 'text-amber-300' : 'text-rose-300'}`}>{foeWord}</span>
+                        </span>
+                    </div>
+                );
+            })()}
+
             {/* What the last round did, in one line */}
             {(isAttacker || isDefender) && war && (
                 <div className="px-3 py-1.5 border-b border-slate-900/80 text-[10px] truncate" role="status" aria-live="polite">
                     <TurnHeadline war={war} side={mySideKey} />
                 </div>
             )}
+
+            {/* Last round's orders, all shown: who read whom */}
+            {(isAttacker || isDefender) && war && <CommandReveals war={war} side={mySideKey} />}
 
             {more && (<>
             {/* Force condition */}
@@ -287,9 +327,14 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                         {generalIntent ?? 'Taking stock of the board.'}
                     </span>
                     <span className="basis-full text-[9px] text-slate-500">
-                        Your general moves every piece you don't. To move one yourself: click it, then click or right-click a lit district.
+                        Your general moves every piece you don't. Moving pieces yourself costs one command point for the round: click a piece, then click or right-click a lit district.
                     </span>
                 </div>
+            )}
+
+            {/* The duel: three command points a round */}
+            {(isAttacker || isDefender) && war && (
+                <CommandRow planet={planet} war={war} side={mySideKey} aim={aim} setAim={setAim} order={order} />
             )}
 
             {/* Decisions the battle has put to you */}

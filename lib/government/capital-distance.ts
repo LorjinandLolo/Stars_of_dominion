@@ -11,6 +11,7 @@
 
 import type { GameWorldState } from '@/lib/game-world-state';
 import type { PlanetCohesion } from './cohesion-types';
+import { capitalSystems } from './capitals';
 
 /**
  * Distances from a capital, plus which metric produced them — the caller needs
@@ -29,7 +30,8 @@ export function hexDistance(aQ: number, aR: number, bQ: number, bR: number): num
 }
 
 /**
- * Distance from a faction's capital to every system, in jumps.
+ * Distance from a faction's NEAREST capital (the seat or a sector capital,
+ * lib/government/capitals.ts) to every system, in jumps.
  *
  * Prefers hyperlane hops, but falls back to axial hex distance when the lane
  * graph is unavailable. The fallback used to be load-bearing — the galaxy
@@ -46,8 +48,11 @@ export function distancesFromCapital(world: GameWorldState, factionId: string): 
     const capitalSystem = capital ? world.movement.systems.get(capital) : undefined;
     if (!capital || !capitalSystem) return { distances: out, metric: 'lanes' };
 
-    out.set(capital, 0);
-    const queue: string[] = [capital];
+    // Breadth-first from every capital at once: each system gets its distance
+    // to whichever is nearest.
+    const seats = capitalSystems(world, factionId).filter(id => world.movement.systems.has(id));
+    const queue: string[] = [];
+    for (const id of seats) { out.set(id, 0); queue.push(id); }
 
     while (queue.length > 0) {
         const current = queue.shift()!;
@@ -63,9 +68,10 @@ export function distancesFromCapital(world: GameWorldState, factionId: string): 
     }
 
     // The lane graph reached nothing — measure across the grid instead.
-    if (out.size <= 1) {
+    if (out.size <= seats.length) {
+        const seatSystems = seats.map(id => world.movement.systems.get(id)!);
         for (const [systemId, system] of world.movement.systems) {
-            out.set(systemId, Math.round(hexDistance(system.q, system.r, capitalSystem.q, capitalSystem.r)));
+            out.set(systemId, Math.min(...seatSystems.map(c => Math.round(hexDistance(system.q, system.r, c.q, c.r)))));
         }
         return { distances: out, metric: 'grid' };
     }

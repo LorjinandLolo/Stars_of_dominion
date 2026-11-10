@@ -188,6 +188,26 @@ export const ACTION_DEFINITIONS: Record<PlayerActionId, ActionSchema> = {
     params: { techId: "id" },
     cost: {}
   },
+  // lib/government/capitals.ts: raise a world to a sector capital; move the seat to one.
+  GOV_FOUND_SECTOR_CAPITAL: {
+    id: "GOV_FOUND_SECTOR_CAPITAL",
+    category: "internal",
+    params: { planetId: "id" },
+    cost: { credits: 25000, metals: 4000 }
+  },
+  GOV_MOVE_CAPITAL: {
+    id: "GOV_MOVE_CAPITAL",
+    category: "internal",
+    params: { planetId: "id" },
+    cost: { credits: 10000 }
+  },
+  // lib/combat/siege/command-orders.ts: main effort, feint, brace (or cancel one).
+  MIL_COMMAND_ORDER: {
+    id: "MIL_COMMAND_ORDER",
+    category: "military",
+    params: { planetId: "id" },
+    cost: {}
+  },
   // lib/combat/siege/ready.ts: the player ends their turn in a ground war.
   MIL_GROUND_READY: {
     id: "MIL_GROUND_READY",

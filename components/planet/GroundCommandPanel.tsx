@@ -12,7 +12,11 @@ import type { PlanetSurface } from '@/lib/planet-surface/types';
 import type { DistrictWarState } from '@/lib/combat/siege/siege-types';
 import { CALL_INS, callInBlocked, type CallInKind } from '@/lib/combat/siege/call-ins';
 import { WEATHER_LABEL } from '@/lib/combat/siege/chaos';
-import { CloudRain, Crosshair, Play, FileText, AlertTriangle, Wind } from 'lucide-react';
+import { CloudRain, Crosshair, Play, FileText, AlertTriangle, Wind, Swords, Shield, Eye, X } from 'lucide-react';
+import {
+    COMMAND_BLURB, COMMAND_LABEL, COMMAND_POINTS, ordersOf, pointsLeft,
+    type CommandKind, type CommandReveal,
+} from '@/lib/combat/siege/command-orders';
 import { reportKey, reportTimeline, startPlayback, usePlayback } from './playbackClock';
 
 type Side = 'attacker' | 'defender';
@@ -20,6 +24,7 @@ type Order = (actionId: string, payload: Record<string, any>, label: string) => 
 
 /** What the player is aiming on the board: a call-in, or an air drop from a fleet overhead. */
 export type GroundAim =
+    | { type: 'command'; kind: CommandKind }
     | { type: 'call_in'; kind: CallInKind }
     | { type: 'air_drop'; fleetId: string; men: number };
 
@@ -98,6 +103,7 @@ export function SupportRow({ planet, surface, war, side, aim, setAim, drop, orde
     drop: { fleetId: string; men: number } | null; order: Order;
 }) {
     const nextCycle = (planet.siege?.cycleCount ?? 0) + 1;
+    const noPoints = pointsLeft(war, side, nextCycle) <= 0;
     const board = { surface, war, orbit: planet.siege?.orbit, nextCycle };
     const incoming = (war.callIns ?? []).filter(c => c.side === side && c.cycle === nextCycle);
     return (
@@ -113,7 +119,7 @@ export function SupportRow({ planet, surface, war, side, aim, setAim, drop, orde
                 const blocked = queued ? null
                     : spec.targeted ? (callInTargets(planet, surface, war, side, kind).length ? null : 'No district it can hit right now.')
                     : callInBlocked(board, side, kind, -1);
-                const disabled = cooling || !!blocked || !!queued;
+                const disabled = cooling || !!blocked || !!queued || noPoints;
                 const armed = aim?.type === 'call_in' && aim.kind === kind;
                 return (
                     <button key={kind}
@@ -122,7 +128,7 @@ export function SupportRow({ planet, surface, war, side, aim, setAim, drop, orde
                         onClick={() => spec.targeted
                             ? setAim(armed ? null : { type: 'call_in', kind })
                             : order('MIL_GROUND_CALL_IN', { planetId: planet.id, kind, sectorIndex: -1 }, `${spec.label} on ${planet.name}`)}
-                        title={`${spec.blurb}${spec.targeted ? ' Click it, then click a lit district.' : ''}${queued ? ' On its way: lands when the round resolves.' : cooling ? ` Ready in ${ready - nextCycle} round(s).` : blocked ? ` ${blocked}` : ''}`}
+                        title={`${spec.blurb} Costs 1 command point.${spec.targeted ? ' Click it, then click a lit district.' : ''}${noPoints && !queued ? ' No command points left this round.' : ''}${queued ? ' On its way: lands when the round resolves.' : cooling ? ` Ready in ${ready - nextCycle} round(s).` : blocked ? ` ${blocked}` : ''}`}
                         className={`px-2 py-1 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${queued ? 'border-emerald-600/50 text-emerald-300 cursor-default' : disabled ? 'border-slate-800 text-slate-600 cursor-not-allowed' : armed ? 'border-amber-400 bg-amber-400 text-slate-950' : 'border-slate-700/70 text-slate-300 hover:border-amber-500/50 hover:text-amber-200'}`}>
                         {spec.label.toUpperCase()}{queued ? (queued.sector >= 0 ? ` → D${queued.sector}` : ' ✓') : cooling ? ` · ${ready - nextCycle}` : ''}
                     </button>
@@ -140,6 +146,108 @@ export function SupportRow({ planet, surface, war, side, aim, setAim, drop, orde
                     </button>
                 );
             })()}
+        </div>
+    );
+}
+
+const KIND_ICON: Record<CommandKind, React.ReactNode> = {
+    main: <Swords size={10} />, feint: <Eye size={10} />, brace: <Shield size={10} />,
+};
+
+/**
+ * The duel (lib/combat/siege/command-orders.ts): three command points a round,
+ * spent on a main effort, a feint, a brace, support, or taking the pieces
+ * yourself. Orders are armed here and aimed on the board.
+ */
+export function CommandRow({ planet, war, side, aim, setAim, order }: {
+    planet: any; war: DistrictWarState; side: Side;
+    aim: GroundAim | null; setAim: (a: GroundAim | null) => void; order: Order;
+}) {
+    const round = (planet.siege?.cycleCount ?? 0) + 1;
+    const left = pointsLeft(war, side, round);
+    const mine = ordersOf(war, side);
+    const massing = (war.massing ?? []).filter(m => m.side !== side).map(m => m.sector);
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 border-b border-slate-800/80">
+            <span className="flex items-center gap-1.5 text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase"
+                title={`${COMMAND_POINTS} command points a round. A main effort, a feint, a brace and each piece of support cost one; moving pieces yourself costs one for the round. What you don't spend, your general decides.`}>
+                Orders
+                <span className="flex gap-0.5" aria-label={`${left} of ${COMMAND_POINTS} command points left`}>
+                    {Array.from({ length: COMMAND_POINTS }, (_, i) => (
+                        <span key={i} className={`h-2 w-2 rounded-full border ${i < left ? 'bg-amber-400 border-amber-300' : 'border-slate-600'}`} />
+                    ))}
+                </span>
+            </span>
+            {(['main', 'feint', 'brace'] as CommandKind[]).map(kind => {
+                const armed = aim?.type === 'command' && aim.kind === kind;
+                const taken = kind === 'main' && mine.some(o => o.kind === 'main' && o.placed === round);
+                const disabled = left <= 0 || taken;
+                return (
+                    <button key={kind}
+                        disabled={disabled}
+                        aria-pressed={armed}
+                        onClick={() => setAim(armed ? null : { type: 'command', kind })}
+                        title={`${COMMAND_BLURB[kind]} Costs 1 command point. Click it, then click a lit district.${taken ? ' One main effort a round.' : left <= 0 ? ' No command points left this round.' : ''}`}
+                        className={`flex items-center gap-1 px-2 py-1 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${disabled ? 'border-slate-800 text-slate-600 cursor-not-allowed' : armed ? 'border-amber-400 bg-amber-400 text-slate-950' : 'border-amber-500/40 text-amber-200 hover:bg-amber-500/15'}`}>
+                        {KIND_ICON[kind]} {COMMAND_LABEL[kind].toUpperCase()}
+                    </button>
+                );
+            })}
+            {mine.map(o => {
+                const mineToCancel = o.placed === round && !o.auto;
+                const when = o.active === round ? 'this round' : 'next round';
+                return (
+                    <span key={o.id}
+                        className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-700/70 bg-slate-900/60 text-[9px] font-mono text-slate-200"
+                        title={`${COMMAND_LABEL[o.kind]} at district ${o.sector}, in effect ${when}${o.auto ? ' (your general\'s order)' : ''}.`}>
+                        {KIND_ICON[o.kind]} D{o.sector}
+                        <span className="text-slate-500">{o.active === round ? 'now' : 'next'}</span>
+                        {mineToCancel && (
+                            <button onClick={() => order('MIL_COMMAND_ORDER', { planetId: planet.id, cancel: o.id }, `${COMMAND_LABEL[o.kind]} called off`)}
+                                className="text-slate-500 hover:text-rose-300" title="Take this order back and get the point back" aria-label={`Cancel ${COMMAND_LABEL[o.kind]} at district ${o.sector}`}>
+                                <X size={10} />
+                            </button>
+                        )}
+                    </span>
+                );
+            })}
+            {massing.length > 0 && (
+                <span className="basis-full text-[9.5px] text-rose-300" role="status">
+                    Enemy massing at {massing.map(s => `D${s}`).join(' and ')}. One may be a feint. Brace where you think the real blow falls.
+                </span>
+            )}
+        </div>
+    );
+}
+
+const REVEAL_TEXT = (r: CommandReveal, mine: boolean): string => {
+    const at = `D${r.sector}`;
+    if (r.kind === 'main') return mine
+        ? (r.outcome === 'read' ? `They read your main effort at ${at}.` : `Your main effort at ${at} caught them unready.`)
+        : (r.outcome === 'read' ? `You read their main effort at ${at}.` : `Their main effort fell on ${at}, unbraced.`);
+    if (r.kind === 'feint') return mine
+        ? (r.outcome === 'bit' ? `They braced for your feint at ${at}.` : `They ignored your feint at ${at}.`)
+        : (r.outcome === 'bit' ? `${at} was a feint: you braced for nothing.` : `Their massing at ${at} was a feint.`);
+    return mine
+        ? (r.outcome === 'idle' ? `Your brace at ${at} met nothing.` : '')
+        : (r.outcome === 'idle' ? `They braced ${at} for nothing.` : '');
+};
+
+/** The last round's orders, all shown: who read whom. */
+export function CommandReveals({ war, side }: { war: DistrictWarState; side: Side }) {
+    const reveals = war.commandReport?.reveals ?? [];
+    const lines = reveals
+        .map(r => ({ r, mine: r.side === side, text: REVEAL_TEXT(r, r.side === side) }))
+        .filter(l => l.text);
+    if (!lines.length) return null;
+    const good = (l: typeof lines[number]) => l.mine
+        ? (l.r.outcome === 'landed' || l.r.outcome === 'bit')
+        : (l.r.kind === 'main' ? l.r.outcome === 'read' : l.r.kind === 'brace' ? l.r.outcome === 'idle' : l.r.outcome === 'ignored');
+    return (
+        <div className="px-3 py-1 border-b border-slate-900/80 flex flex-wrap gap-x-3 gap-y-0.5 text-[9.5px]">
+            {lines.map((l, i) => (
+                <span key={i} className={good(l) ? 'text-emerald-300' : l.r.kind === 'feint' && !l.mine && l.r.outcome === 'ignored' ? 'text-slate-400' : 'text-rose-300'}>{l.text}</span>
+            ))}
         </div>
     );
 }
