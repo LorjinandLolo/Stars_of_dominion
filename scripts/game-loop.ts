@@ -40,6 +40,7 @@ import { CRASH_SPEED, crashCost } from '../lib/tech/crash-program';
 import { MAX_QUEUE, fillSlotsFromQueue, researchPath } from '../lib/tech/queue';
 import { REFORM_COHESION_SHOCK, applyReform } from '../lib/tech/reform';
 import { PLAYER_TEMPERAMENTS } from '../lib/ai/ground-general';
+import { GROUND_HANDS_ON, fastForward, markHandsOn, markReady, shouldResolveEarly, sideOf } from '../lib/combat/siege/ready';
 import { QUICK_BUILD_SECONDS } from '../lib/construction/build-time';
 import { DEED_AGENTS_RECRUITED, DEED_OPS_LAUNCHED } from '../lib/tech/deed-metrics';
 import { outpostBombarded, outpostCaptured, outpostOrder, surfaceLocked, tickOutposts } from '../lib/outposts/outpost-service';
@@ -249,7 +250,7 @@ import { answerSanctuaryOrder, demandHandoverOrder, orderCrewJoin, orderCrewLeav
 import { isUndergroundSeatId } from '../lib/rebellion/rebellion-types';
 import { seizeOpportunity } from '../lib/espionage/ops-board-service';
 import { executeMarketOrder } from '../lib/economy/economy-service';
-import { aiInvasionOrders, aiCommandGroundWars, aiFleetTactics } from '../lib/ai/war-ai';
+import { aiInvasionOrders, aiCommandGroundWars, aiFleetTactics, sideGeneral } from '../lib/ai/war-ai';
 import { drainAIOrders } from '../lib/ai/ai-orders';
 import { POLITICAL_CAPITAL_COSTS } from '../lib/actions/political-costs';
 import { checkCeasefireGate, recordTrophyKill } from '../lib/factions/kaerruun';
@@ -1829,6 +1830,13 @@ function resolveOrderTargetFaction(world: any, actionId: string, payload: any): 
 export function executeOrder(world: any, actionId: string, payload: any, factionId: string) {
     console.log(`[Order] Validating ${actionId} for ${factionId}`);
 
+    // A ground order shows its sender is at the board (lib/combat/siege/ready.ts).
+    if (GROUND_HANDS_ON.has(actionId)) {
+        const handsOnSiege = world.construction.planets.get(payload?.planetId)?.siege;
+        const handsOnSide = handsOnSiege ? sideOf(handsOnSiege, factionId) : null;
+        if (handsOnSide) markHandsOn(handsOnSiege, handsOnSide);
+    }
+
     // Technology gate runs FIRST — ahead of the treasury and political-capital
     // charges below, so an order the faction cannot legally issue is never
     // billed for. Table and semantics live in lib/tech/order-gates.ts.
@@ -2550,6 +2558,16 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             const why = callInBlocked({ surface: surf, war, orbit: siege.orbit, nextCycle: siege.cycleCount + 1 }, side, kind, at);
             if (why) { recordOrderFailure(world, factionId, actionId, why); break; }
             queueCallIn(war, side, kind, at, siege.cycleCount + 1);
+            break;
+        }
+
+        case 'MIL_GROUND_READY': {
+            // payload: { planetId } — the player ends their turn; the cycle
+            // resolves early once every player at the board has (ready.ts).
+            const planet: any = world.construction.planets.get(payload.planetId);
+            const side = planet?.siege ? sideOf(planet.siege, factionId) : null;
+            if (!side) { recordOrderFailure(world, factionId, actionId, 'You have no ground war on that world.'); break; }
+            markReady(planet.siege, side);
             break;
         }
 
@@ -7832,6 +7850,14 @@ export function processSieges(world: GameWorldState) {
         }
 
         // Resolve common per-tick logic (attrition, cycle checks)
+        // Every player at the board has ended their turn: resolve it now.
+        if (siege.districts?.formations?.length) {
+            const human = {
+                attacker: !!sideGeneral(world, siege.districts, 'attacker', siege.attackerEmpireId)?.human,
+                defender: !!sideGeneral(world, siege.districts, 'defender', siege.defenderEmpireId)?.human,
+            };
+            if (shouldResolveEarly(siege, human)) fastForward(siege);
+        }
         const updatedSiege = GroundSiegeEngine.resolveTick(siege);
         planet.siege = updatedSiege;
 

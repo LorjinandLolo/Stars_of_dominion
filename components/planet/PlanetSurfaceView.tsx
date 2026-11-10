@@ -23,6 +23,11 @@ import OrbitLayer from './OrbitLayer';
 import { buildRivers, portal } from './riverPaths';
 import type { CityTier } from './CityScenery';
 import WarHud from './WarHud';
+import { callInTargets, type GroundAim } from './GroundCommandPanel';
+import { CALL_INS } from '@/lib/combat/siege/call-ins';
+import { canDropOn } from '@/lib/combat/siege/air-drop';
+import { controllerOf } from '@/lib/combat/siege/district-front';
+import { veteranLevel, VET_LABEL, type Formation } from '@/lib/combat/siege/formations';
 import UnitPieces from './UnitPieces';
 import { dispatchOrder } from '@/lib/multiplayer/order-client';
 import { computeRoadNetwork, computeBridges } from './roadNetwork';
@@ -79,6 +84,9 @@ export default function PlanetSurfaceView() {
     const [legendOpen, setLegendOpen] = React.useState(false);
     const [selectedFormations, setSelectedFormations] = React.useState<string[]>([]);
     const [redeployMode, setRedeployMode] = React.useState(false);
+    /** Support armed in the war bar and waiting for a district: its targets light up on the board. */
+    const [aim, setAim] = React.useState<GroundAim | null>(null);
+    const [hoverPiece, setHoverPiece] = React.useState<{ f: Formation; x: number; y: number } | null>(null);
     /** Marquee drag-select: box corners in board coordinates. */
     const [marquee, setMarquee] = React.useState<{ from: [number, number]; to: [number, number]; add: boolean } | null>(null);
     const boardRef = React.useRef<SVGSVGElement | null>(null);
@@ -126,15 +134,16 @@ export default function PlanetSurfaceView() {
             if (e.key === 'b' || e.key === 'B') {
                 e.preventDefault();
                 setRedeployMode(m => !m);
-            } else if (e.key === 'Escape' && (selectedFormations.length || redeployMode)) {
+            } else if (e.key === 'Escape' && (selectedFormations.length || redeployMode || aim)) {
                 e.preventDefault();
                 setRedeployMode(false);
                 setSelectedFormations([]);
+                setAim(null);
             }
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [planet?.siege, selectedFormations.length, redeployMode]);
+    }, [planet?.siege, selectedFormations.length, redeployMode, aim]);
 
     // Board disappears with the planet (e.g. stale id after a sync purge).
     React.useEffect(() => {
@@ -171,6 +180,8 @@ export default function PlanetSurfaceView() {
         setSelectedSector(null);
         setHover(null);
         setHoverRegion(null);
+        setAim(null);
+        setHoverPiece(null);
     }, [surfacePlanetId]);
 
     const tagKey = (planet?.tags ?? []).join(',');
@@ -184,6 +195,35 @@ export default function PlanetSurfaceView() {
         [planet, surface]
     );
     const geo = React.useMemo(() => surface ? computeSurfaceGeometry(surface) : null, [surface]);
+
+    // Districts the armed support can hit, and the order a click on one sends.
+    const aimWar = planet?.siege?.districts;
+    const aimSide: 'attacker' | 'defender' | null = !planet?.siege ? null
+        : planet.siege.attackerEmpireId === playerFactionId ? 'attacker'
+        : planet.siege.defenderEmpireId === playerFactionId ? 'defender' : null;
+    const aimTargets = React.useMemo<number[]>(() => {
+        if (!aim || !surface || !aimWar || !aimSide) return [];
+        if (aim.type === 'call_in') return callInTargets(planet, surface, aimWar, aimSide, aim.kind);
+        // A drop goes behind the line: any land the invader does not hold yet.
+        return surface.sectors.filter(s => canDropOn(surface, s.index) && controllerOf(aimWar, s.index) !== 'attacker').map(s => s.index);
+    }, [aim, surface, aimWar, aimSide, planet]);
+    const fireAim = (sectorIndex: number) => {
+        if (!aim || !planet) return;
+        if (aim.type === 'call_in') {
+            dispatchOrder({
+                actionId: 'MIL_GROUND_CALL_IN', factionId: playerFactionId || 'PLAYER_FACTION',
+                payload: { planetId: planet.id, kind: aim.kind, sectorIndex },
+                label: `${CALL_INS[aim.kind].label} on district ${sectorIndex}`,
+            });
+        } else {
+            dispatchOrder({
+                actionId: 'MIL_AIR_DROP', factionId: playerFactionId || 'PLAYER_FACTION',
+                payload: { fleetId: aim.fleetId, planetId: planet.id, sectorIndex },
+                label: `Air drop on district ${sectorIndex}`,
+            });
+        }
+        setAim(null);
+    };
 
     // Marquee drag-select: box the formations you want, then command them all.
     React.useEffect(() => {
@@ -740,6 +780,7 @@ export default function PlanetSurfaceView() {
                                 onSelectionChange={setSelectedFormations}
                                 redeployMode={redeployMode}
                                 terrainCostOverride={terrainCostOverride}
+                                onHoverPiece={(f, x, y) => setHoverPiece(f ? { f, x, y } : null)}
                                 onOrderMove={(formation, sectorIndex, opts) => {
                                     const verb = opts?.redeploy ? 'redeploys to'
                                         : opts?.queue ? 'routed via' : 'advances to';
@@ -761,6 +802,25 @@ export default function PlanetSurfaceView() {
                                 }}
                             />
                         )}
+
+                        {/* Aiming support: every district it can hit is lit; a
+                            click sends it there. Drawn over the pieces so the
+                            whole district is the target. */}
+                        {aim && aimTargets.map(idx => (
+                            <path
+                                key={`aim-${idx}`}
+                                d={geo.paths[idx]}
+                                fill={aim.type === 'air_drop' ? '#e879f9' : '#fbbf24'}
+                                fillOpacity={0.24}
+                                stroke={aim.type === 'air_drop' ? '#f5d0fe' : '#fde68a'}
+                                strokeWidth={2}
+                                strokeDasharray="5 4"
+                                className="ps-aim cursor-crosshair"
+                                onClick={(e) => { e.stopPropagation(); fireAim(idx); }}
+                            >
+                                <title>{aim.type === 'air_drop' ? `Drop on district ${idx}` : `${CALL_INS[aim.kind].label} on district ${idx}`}</title>
+                            </path>
+                        ))}
 
                         {/* Marquee: the selection box being dragged */}
                         {marquee && (() => {
@@ -872,11 +932,14 @@ export default function PlanetSurfaceView() {
                             .bm-radar { animation: bm-radar 4s linear infinite; }
                             @keyframes bm-radar { to { transform: rotate(360deg); } }
                             .ps-marquee { animation: ps-marquee 0.9s linear infinite; }
+                            .ps-aim { animation: ps-aim 1.1s ease-in-out infinite; }
+                            .ps-aim:hover { fill-opacity: 0.5; }
+                            @keyframes ps-aim { 0%,100% { stroke-opacity: 1; } 50% { stroke-opacity: 0.35; } }
                             @keyframes ps-marquee { to { stroke-dashoffset: -11; } }
 
                             @media (prefers-reduced-motion: reduce) {
                                 .ps-supply, .ps-siege, .ps-cloud-a, .ps-cloud-b, .ps-cloud-c,
-                                .bm-smoke, .bm-twinkle, .bm-glow, .bm-spin, .bm-scaffold, .bm-radar { animation: none; }
+                                .bm-smoke, .bm-twinkle, .bm-glow, .bm-spin, .bm-scaffold, .bm-radar, .ps-aim { animation: none; }
                             }
                         `}</style>
                     </svg>
@@ -889,6 +952,19 @@ export default function PlanetSurfaceView() {
                     </div>
                 </div>
 
+                {/* Aiming banner: what a click on the board will do right now */}
+                {planet.siege && aim && (
+                    <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-3 py-1.5 rounded border border-amber-400/60 bg-slate-950/95 shadow-xl" role="status">
+                        <span className="text-[10px] font-display tracking-[0.12em] text-amber-200 uppercase">
+                            {aim.type === 'air_drop' ? `Air drop · ${aim.men} men` : CALL_INS[aim.kind].label}
+                        </span>
+                        <span className="text-[10px] text-slate-300">
+                            {aimTargets.length ? 'Click a lit district.' : 'Nothing it can reach right now.'}
+                        </span>
+                        <button onClick={() => setAim(null)} className="text-[9px] font-display tracking-[0.12em] text-slate-400 hover:text-slate-100">CANCEL (ESC)</button>
+                    </div>
+                )}
+
                 {/* Ground-war command bar */}
                 {planet.siege && (
                     <WarHud
@@ -896,6 +972,8 @@ export default function PlanetSurfaceView() {
                         surface={surface}
                         selectedFormations={selectedFormations}
                         redeployMode={redeployMode}
+                        aim={aim}
+                        setAim={setAim}
                     />
                 )}
 
@@ -912,6 +990,44 @@ export default function PlanetSurfaceView() {
                     </div>
                 )}
             </div>
+
+            {/* Piece card: what this formation is and who is giving it orders */}
+            {hoverPiece && planet.siege?.districts && (() => {
+                const f = (planet.siege.districts.formations ?? []).find((x: Formation) => x.id === hoverPiece.f.id) ?? hoverPiece.f;
+                const mySide = planet.siege.attackerEmpireId === playerFactionId ? 'attacker'
+                    : planet.siege.defenderEmpireId === playerFactionId ? 'defender' : null;
+                const mine = mySide === f.side;
+                const org = Math.round(Math.max(0, Math.min(100, f.organization ?? 100)));
+                const vet = veteranLevel(f);
+                const dest = f.moveTo ?? (f.path?.length ? f.path[f.path.length - 1] : null);
+                const doing = !mine ? null
+                    : f.redeploying ? `Redeploying by rail to district ${dest ?? '?'}`
+                    : dest != null ? `Marching to district ${dest}`
+                    : 'Holding district ' + f.sectorIndex;
+                const who = !mine ? null
+                    : f.planId ? 'On a battle plan you drew'
+                    : f.playerHeld ? 'Your order: yours until it arrives'
+                    : 'Under your general';
+                return (
+                    <div
+                        className="fixed z-50 pointer-events-none px-2.5 py-1.5 rounded border border-slate-600/80 bg-slate-950/95 shadow-xl min-w-[150px]"
+                        style={{ left: Math.min(hoverPiece.x + 14, window.innerWidth - 210), top: Math.max(8, hoverPiece.y - 78) }}
+                    >
+                        <div className={`text-[9px] font-display tracking-wider uppercase ${mine ? 'text-sky-300' : mySide ? 'text-rose-300' : 'text-slate-200'}`}>
+                            {String(f.unitType).replace(/_/g, ' ')}{mySide ? (mine ? '' : ' · enemy') : ` · ${f.side}`}
+                        </div>
+                        <div className="text-[10px] text-slate-200 font-mono">
+                            {mySide && !mine ? 'about ' : ''}{Math.round(f.strength).toLocaleString()} men
+                            <span className={org > 60 ? 'text-emerald-300' : org > 30 ? 'text-amber-300' : 'text-rose-300'}> · {org}% organised</span>
+                        </div>
+                        {vet > 0 && <div className="text-[8px] text-amber-300">{VET_LABEL[vet]}</div>}
+                        {f.encircled && <div className="text-[8px] text-amber-300">Cut off from supply</div>}
+                        {org <= 30 && <div className="text-[8px] text-rose-300">Close to breaking</div>}
+                        {doing && <div className="text-[8px] text-slate-300 mt-0.5">{doing}</div>}
+                        {who && <div className="text-[8px] text-slate-500">{who}</div>}
+                    </div>
+                );
+            })()}
 
             {/* Hover tooltip */}
             {hover && hover.index !== selectedSector && (() => {

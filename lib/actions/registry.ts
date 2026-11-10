@@ -188,6 +188,13 @@ export const ACTION_DEFINITIONS: Record<PlayerActionId, ActionSchema> = {
     params: { techId: "id" },
     cost: {}
   },
+  // lib/combat/siege/ready.ts: the player ends their turn in a ground war.
+  MIL_GROUND_READY: {
+    id: "MIL_GROUND_READY",
+    category: "military",
+    params: { planetId: "id" },
+    cost: {}
+  },
   // lib/ai/ground-general.ts: the temperament of the general fighting a player's ground war.
   MIL_SET_GENERAL: {
     id: "MIL_SET_GENERAL",

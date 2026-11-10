@@ -1,23 +1,27 @@
 "use client";
 
 // components/planet/WarHud.tsx
-// Command bar for a planet under invasion: who is winning, what the front is
-// doing, the general fighting the player's side, and the stance for the next
-// cycle. The general (lib/ai/ground-general.ts) guesses the enemy's stance;
-// the player is no longer asked to.
+// Command bar for a planet under invasion, laid out as a turn at a board:
+// what the last round did, the general fighting the player's side, then the
+// player's own turn (stance, one piece of support aimed on the board, End
+// turn). Everything else (force condition, orbit, strongpoints, battle plans,
+// the blow-by-blow, withdrawing) sits under "More". The general
+// (lib/ai/ground-general.ts) guesses the enemy's stance and fights every
+// piece the player does not move.
 
 import React from 'react';
 import { useUIStore } from '@/lib/store/ui-store';
 import { dispatchOrder } from '@/lib/multiplayer/order-client';
 import type { PlanetSurface } from '@/lib/planet-surface/types';
 import { occupationShare } from '@/lib/combat/siege/district-front';
-import { Swords, Shield, Wind, ScrollText, LogOut, Users, Map, Play, X, Medal } from 'lucide-react';
+import { Swords, Shield, Wind, ScrollText, Users, Map, Play, X, Medal, ChevronUp, ChevronDown, Check, Flag } from 'lucide-react';
 import { controllerOf } from '@/lib/combat/siege/district-front';
 import { SIEGE_CYCLE_TICKS, TICK_REAL_SECONDS, cycleRealSeconds } from '@/lib/combat/siege/siege-pacing';
 import type { Strongpoint } from '@/lib/combat/siege/strongpoints';
 import PrisonerPanel from './PrisonerPanel';
-import GroundCommandPanel from './GroundCommandPanel';
-import { airDropForce, airDropMen, airDropTargets, DROP_LABEL } from '@/lib/combat/siege/air-drop';
+import { MomentCards, RoundDetails, SupportRow, TurnHeadline, type GroundAim } from './GroundCommandPanel';
+import { airDropForce, airDropMen } from '@/lib/combat/siege/air-drop';
+import { isReady } from '@/lib/combat/siege/ready';
 
 /** The generals a player can put in command (lib/ai/ground-general.ts PLAYER_TEMPERAMENTS). */
 const GENERALS = [
@@ -41,9 +45,12 @@ interface WarHudProps {
     selectedFormations?: string[];
     /** True while strategic redeployment (B) is armed. */
     redeployMode?: boolean;
+    /** Support being aimed on the board (owned by PlanetSurfaceView, which lights the targets). */
+    aim: GroundAim | null;
+    setAim: (aim: GroundAim | null) => void;
 }
 
-export default function WarHud({ planet, surface, selectedFormations = [], redeployMode = false }: WarHudProps) {
+export default function WarHud({ planet, surface, selectedFormations = [], redeployMode = false, aim, setAim }: WarHudProps) {
     const playerFactionId = useUIStore(s => s.playerFactionId);
     const factions = useUIStore(s => s.factions);
     const prisoners = useUIStore(s => s.prisoners);
@@ -51,6 +58,7 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
     const armies = useUIStore(s => s.armies);
     const [logOpen, setLogOpen] = React.useState(false);
     const [powOpen, setPowOpen] = React.useState(false);
+    const [more, setMore] = React.useState(false);
 
     const heldPrisoners = React.useMemo(
         () => (prisoners ?? [])
@@ -73,6 +81,18 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
     const mySideKey = isAttacker ? 'attacker' : 'defender';
     const myGeneral: string = war?.generals?.[mySideKey] ?? DEFAULT_GENERAL[mySideKey];
     const generalIntent: string | undefined = (war as any)?.aiIntent?.[mySideKey];
+    const iAmReady = isReady(siege, mySideKey);
+    // The fleet overhead carrying the most droppable men (Airborne, Special Ops).
+    const airDrop = (() => {
+        if (!isAttacker || !war) return null;
+        let best: { fleetId: string; men: number } | null = null;
+        for (const f of ((fleets ?? []) as any[])) {
+            if (f.factionId !== playerFactionId || f.currentSystemId !== planet.systemId || f.destinationSystemId) continue;
+            const men = (f.transportedArmyIds ?? []).reduce((n: number, id: string) => n + airDropMen(airDropForce(((armies ?? []) as any[]).find(a => a.id === id))), 0);
+            if (men > 0 && (!best || men > best.men)) best = { fleetId: f.id, men };
+        }
+        return best;
+    })();
 
     const nameOf = (id: string) =>
         (factions[id] as any)?.name ?? String(id).replace(/^faction-/, '').replace(/[-_]/g, ' ');
@@ -107,7 +127,7 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                 </span>
                 <span className="text-[9px] font-display tracking-[0.15em] text-slate-500 uppercase">{siege.phase}</span>
                 <span className="text-[9px] font-mono text-slate-500" title={`One tactical cycle every ${Math.round(cycleRealSeconds(cycleTicks) / 60)} min`}>
-                    CYCLE {siege.cycleCount} · next in {countdown}
+                    ROUND {siege.cycleCount + 1} · resolves in {countdown}
                 </span>
 
                 {/* Territory bar: attacker share of the surface */}
@@ -139,10 +159,26 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                 >
                     <ScrollText size={13} />
                 </button>
+                <button
+                    onClick={() => setMore(m => !m)}
+                    aria-expanded={more}
+                    className={`flex items-center gap-1 px-1.5 py-1 rounded text-[8px] font-display tracking-[0.15em] transition-colors ${more ? 'text-amber-300 bg-amber-500/10' : 'text-slate-400 hover:text-slate-100 hover:bg-white/10'}`}
+                    title="Force condition, orbit, strongpoints, battle plans, the round blow by blow"
+                >
+                    {more ? <ChevronDown size={11} /> : <ChevronUp size={11} />} MORE
+                </button>
             </div>
 
             {powOpen && <PrisonerPanel onClose={() => setPowOpen(false)} />}
 
+            {/* What the last round did, in one line */}
+            {(isAttacker || isDefender) && war && (
+                <div className="px-3 py-1.5 border-b border-slate-900/80 text-[10px] truncate" role="status" aria-live="polite">
+                    <TurnHeadline war={war} side={mySideKey} />
+                </div>
+            )}
+
+            {more && (<>
             {/* Force condition */}
             <div className="flex items-center gap-4 px-3 py-1.5 border-b border-slate-900/80 text-[8px] font-display tracking-[0.12em] uppercase text-slate-500">
                 {([['Troops', isAttacker ? side.totalLandedTroops : side.garrisonTroops, '#e2e8f0'],
@@ -220,6 +256,8 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                 )}
             </div>
 
+            </>)}
+
             {/* The general fighting this side whenever the player does not */}
             {(isAttacker || isDefender) && war && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 border-b border-slate-800/80">
@@ -249,12 +287,17 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                         {generalIntent ?? 'Taking stock of the board.'}
                     </span>
                     <span className="basis-full text-[9px] text-slate-500">
-                        Your general fights every piece you don't move. Click a piece, then click (or right-click) a lit district: it's yours until it arrives.
+                        Your general moves every piece you don't. To move one yourself: click it, then click or right-click a lit district.
                     </span>
                 </div>
             )}
 
-            {/* Orders for the next cycle */}
+            {/* Decisions the battle has put to you */}
+            {(isAttacker || isDefender) && war && (
+                <MomentCards planet={planet} war={war} side={mySideKey} countdown={countdown} order={order} />
+            )}
+
+            {/* Your turn: stance, one piece of support aimed on the board, end turn */}
             {(isAttacker || isDefender) && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
                     <div className="flex items-center gap-1.5">
@@ -265,7 +308,8 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                                 <button
                                     key={s.id}
                                     onClick={() => order('MIL_SET_GROUND_TACTIC', { planetId: planet.id, tacticId: s.id }, `${s.label} on ${planet.name}`)}
-                                    title={`${s.label} — beats ${s.beats}`}
+                                    title={`${s.label} beats ${s.beats}. Pick one to overrule your general this round.`}
+                                    aria-pressed={active}
                                     className="flex items-center gap-1 px-2 py-1 rounded text-[9px] font-display tracking-[0.1em] border transition-all"
                                     style={active
                                         ? { color: '#020617', backgroundColor: s.color, borderColor: s.color }
@@ -277,56 +321,35 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                         })}
                     </div>
 
-                    {isAttacker && (
+                    {war && (
+                        <SupportRow planet={planet} surface={surface} war={war} side={mySideKey}
+                            aim={aim} setAim={setAim} drop={isAttacker ? airDrop : null} order={order} />
+                    )}
+
+                    {war && (
                         <button
-                            onClick={() => order('MIL_LEAVE_SIEGE', { planetId: planet.id }, `Withdrawing from ${planet.name}`)}
-                            className="ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700/60 text-[9px] font-display tracking-[0.12em] text-slate-400 hover:text-rose-300 hover:border-rose-500/50 transition-colors"
+                            onClick={() => order('MIL_GROUND_READY', { planetId: planet.id }, `Turn ended on ${planet.name}`)}
+                            disabled={iAmReady}
+                            title={iAmReady
+                                ? "Your turn is in. The round resolves as soon as your opponent is ready; an absent opponent's general takes a minute."
+                                : 'Done giving orders? End your turn: the round resolves as soon as your opponent is ready too, instead of waiting out the clock.'}
+                            className={`ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded text-[10px] font-display tracking-[0.15em] border transition-colors ${iAmReady
+                                ? 'border-emerald-600/50 text-emerald-300 cursor-default'
+                                : 'border-emerald-400 bg-emerald-500 text-slate-950 hover:bg-emerald-400'}`}
                         >
-                            <LogOut size={11} /> WITHDRAW
+                            <Check size={12} /> {iAmReady ? 'TURN IN · WAITING' : 'END TURN'}
                         </button>
                     )}
                 </div>
             )}
 
-            {/* ── The last cycle, the decisions it raised, call-ins, weather ── */}
-            {(isAttacker || isDefender) && war && (
-                <GroundCommandPanel planet={planet} surface={surface} war={war}
-                    side={isAttacker ? 'attacker' : 'defender'} countdown={countdown} order={order} />
-            )}
-
-            {/* ── Air drop: Airborne / Special Ops onto any district (lib/combat/siege/air-drop.ts) ── */}
-            {isAttacker && war && (() => {
-                const overhead = ((fleets ?? []) as any[]).filter(f => f.factionId === playerFactionId && f.currentSystemId === planet.systemId && !f.destinationSystemId);
-                let dropFleet: any = null, men = 0;
-                for (const f of overhead) {
-                    const n = (f.transportedArmyIds ?? []).reduce((s: number, id: string) => s + airDropMen(airDropForce(((armies ?? []) as any[]).find(a => a.id === id))), 0);
-                    if (n > men) { men = n; dropFleet = f; }
-                }
-                const targets = dropFleet ? airDropTargets(surface, war).slice(0, 4) : [];
-                if (!targets.length) return null;
-                return (
-                    <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-t border-slate-900/80"
-                         title="Airborne and Special Ops drop straight onto a district behind the line. They fight the moment they land; hold a shield or fortress for two cycles and the sappers bring it down. Flak from the guns below takes its share.">
-                        <span className="text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase flex items-center gap-1">
-                            <Wind size={10} /> Air drop · {men}
-                        </span>
-                        {targets.map(t => (
-                            <button
-                                key={t.sectorIndex}
-                                onClick={() => order('MIL_AIR_DROP', { fleetId: dropFleet.id, planetId: planet.id, sectorIndex: t.sectorIndex }, `Air drop on ${planet.name}`)}
-                                className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-300 text-[9px] font-display tracking-[0.12em] hover:bg-fuchsia-500/20 transition-colors"
-                            >
-                                DROP: {(DROP_LABEL[t.kind] ?? t.kind).toUpperCase()} · D{t.sectorIndex}
-                            </button>
-                        ))}
-                    </div>
-                );
-            })()}
+            {/* ── More: the round blow by blow, plans, withdrawing ── */}
+            {more && (isAttacker || isDefender) && war && <RoundDetails war={war} side={mySideKey} />}
 
             {/* ── Battle plans ─────────────────────────────────────────────
                 Draw a front to hold or an offensive to launch, let the troops
                 prepare, then send them with the green button. */}
-            {(isAttacker || isDefender) && (() => {
+            {more && (isAttacker || isDefender) && (() => {
                 const mySide = isAttacker ? 'attacker' : 'defender';
                 const plans = (war?.plans ?? []).filter((p: any) => p.side === mySide);
                 const plan = (actionId: string, payload: any, label: string) => order(actionId, payload, label);
@@ -413,6 +436,18 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
                     </div>
                 );
             })()}
+
+            {more && isAttacker && (
+                <div className="flex px-3 py-2 border-t border-slate-900/80">
+                    <button
+                        onClick={() => order('MIL_LEAVE_SIEGE', { planetId: planet.id }, `Withdrawing from ${planet.name}`)}
+                        title="Call off the invasion and bring the troops home"
+                        className="ml-auto flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-700/60 text-[9px] font-display tracking-[0.12em] text-slate-400 hover:text-rose-300 hover:border-rose-500/50 transition-colors"
+                    >
+                        <Flag size={11} /> WITHDRAW FROM {String(planet.name).toUpperCase()}
+                    </button>
+                </div>
+            )}
 
             {/* Battle log */}
             {logOpen && (

@@ -13,7 +13,11 @@
 // (a re-run puts the forces back as staged). Start the worker afterwards with
 // SIEGE_CYCLE_TICKS=6 for 30-second cycles.
 //
-// Run:  npx tsx scripts/stage-ground-test.ts
+//   Rematch (after Sha Gaura has fallen): Vektori resettles Sha Gaura II with
+//            a garrison, its field army still there; a fresh Aurelian Second
+//            Wave waits aboard. Invade Sha Gaura II to start the siege.
+//
+// Run:  npx tsx scripts/stage-ground-test.ts [rematch]
 
 import { loadWorld, saveWorldState } from './game-loop';
 import { unitConfigFor } from '../lib/combat/ship-registry';
@@ -47,8 +51,45 @@ function army(world: any, id: string, factionId: string, name: string, compositi
     });
 }
 
+// Even numbers behind fortification 2: long enough to play a few dozen rounds.
+const REMATCH_GARRISON = { INFANTRY: 480, ARMOR: 70, ARTILLERY: 70, ANTI_ARMOR: 60, MILITIA: 120 };
+const REMATCH_ATTACKERS = { INFANTRY: 540, ARMOR: 110, ARTILLERY: 70, AIRBORNE: 60, SPECIAL_OPS: 20 };
+
+async function saveWithShard(world: any) {
+    await saveWorldState(world, true);
+    // Fleets live in the faction shards, which saveWorldState does not write:
+    // without this the carrier forgets what it is carrying.
+    const shard = extractFactionShard(world, ATTACKER);
+    await prisma.gameFactionShard.upsert({
+        where: { id: ATTACKER },
+        update: { factionId: ATTACKER, data: shard },
+        create: { id: ATTACKER, factionId: ATTACKER, data: shard },
+    });
+}
+
+async function rematch(world: any) {
+    const carrier = world.movement.fleets.get(CARRIER);
+    const field = world.construction.planets.get(FIELD);
+    if (!carrier || !field) throw new Error('Dev world is not the expected one (carrier or Sha Gaura II missing).');
+    if (carrier.currentSystemId !== SYSTEM || carrier.destinationSystemId) throw new Error(`${carrier.name} is not parked at Sha Gaura.`);
+    if (field.siege) throw new Error('A siege is already running on Sha Gaura II.');
+    // Re-runnable: if Aurelian won the last rematch, the world goes back to Vektori.
+    if (field.ownerId && field.ownerId !== DEFENDER && field.ownerId !== ATTACKER) throw new Error(`Sha Gaura II belongs to ${field.ownerId}.`);
+
+    field.ownerId = DEFENDER;
+    field.garrison = defaultGarrison(field, DEFENDER, REMATCH_GARRISON, 2);
+    army(world, 'army-test-aurelian-second', ATTACKER, 'Second Wave', REMATCH_ATTACKERS, { currentPlanetId: null, transportFleetId: CARRIER });
+    carrier.transportedArmyIds = [...new Set([...(carrier.transportedArmyIds ?? []), 'army-test-aurelian-second'])];
+    carrier.orbitingPlanetId = FIELD;
+
+    await saveWithShard(world);
+    console.log('Rematch staged on Sha Gaura II:');
+    console.log(`  Vektori garrison ${field.garrison.garrisonTroops} (fortification 2); Aurelian Second Wave ${Object.values(REMATCH_ATTACKERS).reduce((a, b) => a + b, 0)} aboard ${carrier.name}`);
+}
+
 async function main() {
     const world: any = await loadWorld();
+    if (process.argv[2] === 'rematch') { await rematch(world); process.exit(0); }
     const carrier = world.movement.fleets.get(CARRIER);
     const capital = world.construction.planets.get(CAPITAL);
     const field = world.construction.planets.get(FIELD);
@@ -70,15 +111,7 @@ async function main() {
     // Level 2: the capital's standing defence.
     capital.garrison = defaultGarrison(capital, DEFENDER, L2_GARRISON, 2);
 
-    await saveWorldState(world, true);
-    // Fleets live in the faction shards, which saveWorldState does not write:
-    // without this the carrier forgets what it is carrying.
-    const shard = extractFactionShard(world, ATTACKER);
-    await prisma.gameFactionShard.upsert({
-        where: { id: ATTACKER },
-        update: { factionId: ATTACKER, data: shard },
-        create: { id: ATTACKER, factionId: ATTACKER, data: shard },
-    });
+    await saveWithShard(world);
     console.log('Staged at Sha Gaura:');
     console.log(`  Level 1  Vektori ${Object.values(L1_DEFENDERS).reduce((a, b) => a + b, 0)} dug in on Sha Gaura II; Aurelian Vanguard ${Object.values(L1_ATTACKERS).reduce((a, b) => a + b, 0)} aboard ${carrier.name}`);
     console.log(`  Level 2  Sha Gaura garrison ${capital.garrison.garrisonTroops} (fortification 2); Aurelian Main Body ${Object.values(L2_ATTACKERS).reduce((a, b) => a + b, 0)} aboard`);

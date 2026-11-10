@@ -38,6 +38,8 @@ interface UnitPiecesProps {
      * overlay, so a mismatch shows the player moves the server will reject.
      */
     terrainCostOverride?: (terrain: TerrainType, base: number) => number;
+    /** The pointer is over a piece (or left it): the board shows its card. */
+    onHoverPiece?: (formation: Formation | null, clientX: number, clientY: number) => void;
 }
 
 /** NATO-ish silhouettes: readable at a glance, identifiable at small size. */
@@ -87,7 +89,7 @@ function UnitGlyph({ type, size, color }: { type: GroundUnitType; size: number; 
 export default function UnitPieces({
     surface, geo, war, formations, playerSide,
     attackerColor, defenderColor, selectedIds, onSelectionChange, onOrderMove, redeployMode,
-    terrainCostOverride,
+    terrainCostOverride, onHoverPiece,
 }: UnitPiecesProps) {
     const rootRef = React.useRef<SVGGElement | null>(null);
     // Drag-and-drop: the piece being dragged and where the cursor is, in board
@@ -345,6 +347,8 @@ export default function UnitPieces({
                             // same gesture starts a drag; the click handler only
                             // stops the district underneath from also reacting.
                             onClick={(e) => { if (mine) e.stopPropagation(); }}
+                            onPointerEnter={(e) => onHoverPiece?.(f, e.clientX, e.clientY)}
+                            onPointerLeave={(e) => onHoverPiece?.(null, e.clientX, e.clientY)}
                         >
                             {/* counter body */}
                             <rect

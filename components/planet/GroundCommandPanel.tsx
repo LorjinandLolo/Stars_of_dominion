@@ -1,60 +1,163 @@
 "use client";
 
 // components/planet/GroundCommandPanel.tsx
-// The commander's desk under the war HUD: what the last cycle did (a ticker
-// that follows the board's replay, and a report card that says WHY each
-// fight went the way it did), the decisions waiting before the next cycle,
-// the call-ins, and the weather. Reads the side's own fogged view of the war.
+// The parts of the commander's desk the war HUD lays out: the one-line result
+// of the last round, the decisions waiting before the next one, the support a
+// side can call in (armed here, aimed by clicking a lit district on the board),
+// and, under "More", the blow-by-blow ticker and the report card that says WHY
+// each fight went the way it did. Reads the side's own fogged view of the war.
 
 import React from 'react';
 import type { PlanetSurface } from '@/lib/planet-surface/types';
 import type { DistrictWarState } from '@/lib/combat/siege/siege-types';
 import { CALL_INS, callInBlocked, type CallInKind } from '@/lib/combat/siege/call-ins';
 import { WEATHER_LABEL } from '@/lib/combat/siege/chaos';
-import { CloudRain, Crosshair, Play, FileText, AlertTriangle } from 'lucide-react';
+import { CloudRain, Crosshair, Play, FileText, AlertTriangle, Wind } from 'lucide-react';
 import { reportKey, reportTimeline, startPlayback, usePlayback } from './playbackClock';
 
-interface Props {
-    planet: any;
-    surface: PlanetSurface;
-    war: DistrictWarState;
-    side: 'attacker' | 'defender';
-    /** mm:ss until the next cycle resolves — the moments' deadline. */
-    countdown: string;
-    order: (actionId: string, payload: Record<string, any>, label: string) => void;
+type Side = 'attacker' | 'defender';
+type Order = (actionId: string, payload: Record<string, any>, label: string) => void;
+
+/** What the player is aiming on the board: a call-in, or an air drop from a fleet overhead. */
+export type GroundAim =
+    | { type: 'call_in'; kind: CallInKind }
+    | { type: 'air_drop'; fleetId: string; men: number };
+
+const SIDE_TEXT: Record<Side, string> = { attacker: 'text-red-300', defender: 'text-sky-300' };
+
+/** Districts a targeted call-in could hit right now. */
+export function callInTargets(planet: any, surface: PlanetSurface, war: DistrictWarState, side: Side, kind: CallInKind): number[] {
+    const board = { surface, war, orbit: planet.siege?.orbit, nextCycle: (planet.siege?.cycleCount ?? 0) + 1 };
+    return surface.sectors.filter(s => !callInBlocked(board, side, kind, s.index)).map(s => s.index);
 }
 
-const SIDE_TEXT: Record<'attacker' | 'defender', string> = { attacker: 'text-red-300', defender: 'text-sky-300' };
+/** The last round in one line: ground taken and lost, and the butcher's bill. */
+export function TurnHeadline({ war, side }: { war: DistrictWarState; side: Side }) {
+    const report = war.lastReport;
+    if (!report) return <span className="text-slate-500">No round fought yet. Give your orders, then end the turn.</span>;
+    const foe: Side = side === 'attacker' ? 'defender' : 'attacker';
+    const took = report.districts.filter(d => d.captured && d.holder === side).map(d => d.sector);
+    const lost = report.districts.filter(d => d.captured && d.holder !== side).map(d => d.sector);
+    const held = report.districts.filter(d => !d.captured && d.holder === side).length;
+    const repulsed = report.districts.filter(d => !d.captured && d.holder !== side).length;
+    const myLoss = report.districts.reduce((s, d) => s + (d.lost[side] ?? 0), 0);
+    const foeLoss = report.districts.reduce((s, d) => s + (d.lost[foe] ?? 0), 0);
+    const list = (xs: number[]) => xs.length <= 3 ? xs.join(', ') : `${xs.slice(0, 3).join(', ')} +${xs.length - 3}`;
+    if (report.districts.length === 0) return <span className="text-slate-400">Round {report.cycle}: quiet. Nobody fought over a district.</span>;
+    return (
+        <span className="text-slate-300">
+            Round {report.cycle}:
+            {took.length > 0 && <span className="text-emerald-300"> took {took.length} ({list(took)})</span>}
+            {lost.length > 0 && <span className="text-rose-300"> lost {lost.length} ({list(lost)})</span>}
+            {held > 0 && <span> held {held}</span>}
+            {repulsed > 0 && <span> thrown back from {repulsed}</span>}
+            <span className="text-slate-500"> · you −{Math.round(myLoss)}, them −{Math.round(foeLoss)}</span>
+        </span>
+    );
+}
 
-export default function GroundCommandPanel({ planet, surface, war, side, countdown, order }: Props) {
+/** Decisions the battle has put to the player before the next round. */
+export function MomentCards({ planet, war, side, countdown, order }: { planet: any; war: DistrictWarState; side: Side; countdown: string; order: Order }) {
+    const moments = (war.moments ?? []).filter(m => m.side === side && !m.resolved);
+    return (
+        <>
+            {moments.map(m => (
+                <div key={m.id} className="mx-3 my-2 rounded border border-amber-500/40 bg-amber-500/5 px-2 py-1.5">
+                    <div className="flex items-center gap-2 text-[9px] font-display tracking-[0.12em] uppercase text-amber-300">
+                        <AlertTriangle size={11} /> {m.title}
+                        <span className="ml-auto font-mono text-amber-200/80 normal-case tracking-normal">{countdown}</span>
+                    </div>
+                    <div className="text-[9.5px] text-slate-300 mt-0.5">{m.text}</div>
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        {m.choices.map(c => {
+                            const picked = (m.chosen ?? null) === c.id;
+                            const isDefault = !m.chosen && c.id === m.defaultChoice;
+                            return (
+                                <button key={c.id}
+                                    onClick={() => order('MIL_GROUND_MOMENT', { planetId: planet.id, momentId: m.id, choiceId: c.id }, `${c.label} at district ${m.sector}`)}
+                                    title={c.blurb + (c.id === m.defaultChoice ? ' (what your general does if you give no order)' : '')}
+                                    className={`px-2 py-0.5 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${picked ? 'border-amber-400 bg-amber-500/25 text-amber-100' : isDefault ? 'border-amber-500/40 text-amber-200/80 hover:bg-amber-500/15' : 'border-slate-700/70 text-slate-300 hover:bg-white/5'}`}>
+                                    {c.label.toUpperCase()}{isDefault ? ' ·default' : ''}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            ))}
+        </>
+    );
+}
+
+/**
+ * Support: pick one, then click a lit district on the board. Side-wide support
+ * (Rally) fires at once. `drop` is the air drop a fleet overhead can make.
+ */
+export function SupportRow({ planet, surface, war, side, aim, setAim, drop, order }: {
+    planet: any; surface: PlanetSurface; war: DistrictWarState; side: Side;
+    aim: GroundAim | null; setAim: (a: GroundAim | null) => void;
+    drop: { fleetId: string; men: number } | null; order: Order;
+}) {
+    const nextCycle = (planet.siege?.cycleCount ?? 0) + 1;
+    const board = { surface, war, orbit: planet.siege?.orbit, nextCycle };
+    const incoming = (war.callIns ?? []).filter(c => c.side === side && c.cycle === nextCycle);
+    return (
+        <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase flex items-center gap-1 mr-1">
+                <Crosshair size={10} /> Support
+            </span>
+            {(Object.keys(CALL_INS) as CallInKind[]).map(kind => {
+                const spec = CALL_INS[kind];
+                const ready = war.callInReady?.[side]?.[kind] ?? 0;
+                const cooling = nextCycle < ready;
+                const queued = incoming.find(c => c.kind === kind);
+                const blocked = queued ? null
+                    : spec.targeted ? (callInTargets(planet, surface, war, side, kind).length ? null : 'No district it can hit right now.')
+                    : callInBlocked(board, side, kind, -1);
+                const disabled = cooling || !!blocked || !!queued;
+                const armed = aim?.type === 'call_in' && aim.kind === kind;
+                return (
+                    <button key={kind}
+                        disabled={disabled}
+                        aria-pressed={armed}
+                        onClick={() => spec.targeted
+                            ? setAim(armed ? null : { type: 'call_in', kind })
+                            : order('MIL_GROUND_CALL_IN', { planetId: planet.id, kind, sectorIndex: -1 }, `${spec.label} on ${planet.name}`)}
+                        title={`${spec.blurb}${spec.targeted ? ' Click it, then click a lit district.' : ''}${queued ? ' On its way: lands when the round resolves.' : cooling ? ` Ready in ${ready - nextCycle} round(s).` : blocked ? ` ${blocked}` : ''}`}
+                        className={`px-2 py-1 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${queued ? 'border-emerald-600/50 text-emerald-300 cursor-default' : disabled ? 'border-slate-800 text-slate-600 cursor-not-allowed' : armed ? 'border-amber-400 bg-amber-400 text-slate-950' : 'border-slate-700/70 text-slate-300 hover:border-amber-500/50 hover:text-amber-200'}`}>
+                        {spec.label.toUpperCase()}{queued ? (queued.sector >= 0 ? ` → D${queued.sector}` : ' ✓') : cooling ? ` · ${ready - nextCycle}` : ''}
+                    </button>
+                );
+            })}
+            {drop && (() => {
+                const armed = aim?.type === 'air_drop';
+                return (
+                    <button
+                        aria-pressed={armed}
+                        onClick={() => setAim(armed ? null : { type: 'air_drop', fleetId: drop.fleetId, men: drop.men })}
+                        title="Airborne and Special Ops drop straight onto a district behind the line and fight the moment they land. Storms ground them; flak takes its share. Click it, then click a lit district."
+                        className={`flex items-center gap-1 px-2 py-1 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${armed ? 'border-fuchsia-300 bg-fuchsia-300 text-slate-950' : 'border-fuchsia-500/40 text-fuchsia-300 hover:bg-fuchsia-500/15'}`}>
+                        <Wind size={10} /> AIR DROP · {drop.men}
+                    </button>
+                );
+            })()}
+        </div>
+    );
+}
+
+/** Under "More": the ticker that follows the board's replay, the weather, the report card. */
+export function RoundDetails({ war, side }: { war: DistrictWarState; side: Side }) {
     const [reportOpen, setReportOpen] = React.useState(false);
-    const [arming, setArming] = React.useState<CallInKind | null>(null);
     const report = war.lastReport;
     const key = reportKey(report);
     const p = usePlayback(key);
     const timeline = React.useMemo(() => reportTimeline(report), [report]);
     const shown = p == null ? timeline.slice(-2) : timeline.filter(l => l.t <= p).slice(-2);
-
-    const siege = planet.siege;
-    const nextCycle = (siege?.cycleCount ?? 0) + 1;
-    const board = { surface, war, orbit: siege?.orbit, nextCycle };
-    const moments = (war.moments ?? []).filter(m => m.side === side && !m.resolved);
     const weather = war.weather?.kind ?? 'clear';
-    const mine = side;
-
-    // Districts a targeted call-in could hit right now.
-    const targetsFor = (kind: CallInKind) => surface.sectors
-        .filter(s => !callInBlocked(board, mine, kind, s.index))
-        .sort((a, b) => a.ring - b.ring)
-        .slice(0, 6)
-        .map(s => s.index);
-
     return (
         <div className="border-t border-slate-900/80">
-            {/* Ticker + weather */}
             <div className="flex items-start gap-3 px-3 py-2">
                 <div className="flex-1 min-w-0 space-y-0.5 font-mono text-[9.5px] leading-snug">
-                    {shown.length === 0 && <div className="text-slate-600">{report ? `Cycle ${report.cycle}: nothing was fought.` : 'No fighting yet this war.'}</div>}
+                    {shown.length === 0 && <div className="text-slate-600">{report ? `Round ${report.cycle}: nothing was fought.` : 'No fighting yet this war.'}</div>}
                     {shown.map((l, i) => (
                         <div key={`${l.t}-${i}`} className={`${SIDE_TEXT[l.side]} ${i === shown.length - 1 && p != null ? 'opacity-100' : 'opacity-70'} truncate`}
                             title={l.text}>
@@ -71,7 +174,7 @@ export default function GroundCommandPanel({ planet, surface, war, side, countdo
                         <div className="flex gap-1">
                             <button onClick={() => key && startPlayback(key)}
                                 className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-700/60 text-[8px] font-display tracking-[0.12em] text-slate-400 hover:text-slate-100"
-                                title="Replay the last cycle on the board">
+                                title="Replay the last round on the board">
                                 <Play size={9} /> REPLAY
                             </button>
                             <button onClick={() => setReportOpen(o => !o)}
@@ -84,13 +187,12 @@ export default function GroundCommandPanel({ planet, surface, war, side, countdo
                 </div>
             </div>
 
-            {/* Report card */}
             {reportOpen && report && (
                 <div className="max-h-48 overflow-y-auto px-3 pb-2 space-y-1.5">
-                    <div className="text-[8px] font-display tracking-[0.18em] uppercase text-slate-500">Cycle {report.cycle}</div>
+                    <div className="text-[8px] font-display tracking-[0.18em] uppercase text-slate-500">Round {report.cycle}</div>
                     {report.districts.length === 0 && <div className="text-[9px] text-slate-500">No district changed hands by force.</div>}
                     {report.districts.map(d => {
-                        const won = d.holder === mine;
+                        const won = d.holder === side;
                         return (
                             <div key={d.sector} className="rounded border border-slate-800/80 bg-slate-900/50 px-2 py-1">
                                 <div className="flex items-center gap-2 text-[9px]">
@@ -109,9 +211,9 @@ export default function GroundCommandPanel({ planet, surface, war, side, countdo
                                     <div className="flex flex-wrap gap-1 mt-1">
                                         {d.factors.map((f, i) => (
                                             <span key={i}
-                                                className={`px-1 rounded text-[8px] font-mono border ${f.side === mine ? 'border-emerald-700/50' : 'border-rose-700/50'} ${f.mult >= 1 ? 'text-slate-200' : 'text-slate-500'}`}
-                                                title={`${f.side === mine ? 'Yours' : 'Theirs'}: ×${f.mult.toFixed(2)}`}>
-                                                {f.side === mine ? '' : '⟂ '}{f.label} {f.mult >= 1 ? '+' : '−'}{Math.round(Math.abs(f.mult - 1) * 100)}%
+                                                className={`px-1 rounded text-[8px] font-mono border ${f.side === side ? 'border-emerald-700/50' : 'border-rose-700/50'} ${f.mult >= 1 ? 'text-slate-200' : 'text-slate-500'}`}
+                                                title={`${f.side === side ? 'Yours' : 'Theirs'}: ×${f.mult.toFixed(2)}`}>
+                                                {f.side === side ? '' : '⟂ '}{f.label} {f.mult >= 1 ? '+' : '−'}{Math.round(Math.abs(f.mult - 1) * 100)}%
                                             </span>
                                         ))}
                                     </div>
@@ -124,63 +226,6 @@ export default function GroundCommandPanel({ planet, surface, war, side, countdo
                     ))}
                 </div>
             )}
-
-            {/* Decisions before the next cycle */}
-            {moments.map(m => (
-                <div key={m.id} className="mx-3 mb-2 rounded border border-amber-500/40 bg-amber-500/5 px-2 py-1.5">
-                    <div className="flex items-center gap-2 text-[9px] font-display tracking-[0.12em] uppercase text-amber-300">
-                        <AlertTriangle size={11} /> {m.title}
-                        <span className="ml-auto font-mono text-amber-200/80 normal-case tracking-normal">{countdown}</span>
-                    </div>
-                    <div className="text-[9.5px] text-slate-300 mt-0.5">{m.text}</div>
-                    <div className="flex flex-wrap gap-1.5 mt-1.5">
-                        {m.choices.map(c => {
-                            const picked = (m.chosen ?? null) === c.id;
-                            const isDefault = !m.chosen && c.id === m.defaultChoice;
-                            return (
-                                <button key={c.id}
-                                    onClick={() => order('MIL_GROUND_MOMENT', { planetId: planet.id, momentId: m.id, choiceId: c.id }, `${c.label} at district ${m.sector}`)}
-                                    title={c.blurb + (c.id === m.defaultChoice ? ' (what happens if you give no order)' : '')}
-                                    className={`px-2 py-0.5 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${picked ? 'border-amber-400 bg-amber-500/25 text-amber-100' : isDefault ? 'border-amber-500/40 text-amber-200/80 hover:bg-amber-500/15' : 'border-slate-700/70 text-slate-300 hover:bg-white/5'}`}>
-                                    {c.label.toUpperCase()}{isDefault ? ' ·default' : ''}
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-            ))}
-
-            {/* Call-ins */}
-            <div className="flex flex-wrap items-center gap-1.5 px-3 pb-2">
-                <span className="text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase flex items-center gap-1">
-                    <Crosshair size={10} /> Call in
-                </span>
-                {(Object.keys(CALL_INS) as CallInKind[]).map(kind => {
-                    const spec = CALL_INS[kind];
-                    const ready = war.callInReady?.[mine]?.[kind] ?? 0;
-                    const cooling = nextCycle < ready;
-                    const blocked = spec.targeted ? (targetsFor(kind).length ? null : 'No valid target right now.') : callInBlocked(board, mine, kind, -1);
-                    const disabled = cooling || !!blocked;
-                    return (
-                        <button key={kind}
-                            disabled={disabled}
-                            onClick={() => spec.targeted
-                                ? setArming(a => a === kind ? null : kind)
-                                : order('MIL_GROUND_CALL_IN', { planetId: planet.id, kind, sectorIndex: -1 }, `${spec.label} on ${planet.name}`)}
-                            title={`${spec.blurb}${cooling ? ` Ready in ${ready - nextCycle} cycle(s).` : blocked ? ` ${blocked}` : ''}`}
-                            className={`px-2 py-0.5 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${disabled ? 'border-slate-800 text-slate-600 cursor-not-allowed' : arming === kind ? 'border-amber-400 bg-amber-500/20 text-amber-100' : 'border-slate-700/70 text-slate-300 hover:bg-white/5'}`}>
-                            {spec.label.toUpperCase()}{cooling ? ` · ${ready - nextCycle}` : ''}
-                        </button>
-                    );
-                })}
-                {arming && targetsFor(arming).map(idx => (
-                    <button key={idx}
-                        onClick={() => { order('MIL_GROUND_CALL_IN', { planetId: planet.id, kind: arming, sectorIndex: idx }, `${CALL_INS[arming].label} on district ${idx}`); setArming(null); }}
-                        className="px-1.5 py-0.5 rounded border border-amber-500/50 text-[9px] font-mono text-amber-200 hover:bg-amber-500/15">
-                        D{idx}
-                    </button>
-                ))}
-            </div>
         </div>
     );
 }
