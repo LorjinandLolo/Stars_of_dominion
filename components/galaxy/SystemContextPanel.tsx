@@ -20,6 +20,7 @@ import { bodySummary } from '@/components/planet/bodyVisuals';
 import NativesPanel from './NativesPanel';
 import CampPanel from './CampPanel';
 import DoomsdayPanel from './DoomsdayPanel';
+import { SIEGE_CYCLE_TICKS, TICK_REAL_SECONDS } from '@/lib/combat/siege/siege-pacing';
 import { surfaceGuns, gunTargetOf, GUN_TARGETS, GUN_TARGET_LABEL, GUN_TARGET_HINT } from '@/lib/combat/surface-guns';
 
 
@@ -102,11 +103,8 @@ interface PlanetCardProps {
     onConstruct: (planetId: string) => void;
     onSurface: (planetId: string) => void;
     onSelect: (planetId: string) => void;
-    onBombard: (planetId: string) => void;
     onRetreat: (planetId: string) => void;
     onBattleReport?: (report: any) => void;
-    onSetTactic?: (planetId: string, tacticId: string) => void;
-    onSetPrediction?: (planetId: string, tacticId: string) => void;
     onRecruitUnits?: (planetId: string, unitType: string, count: number) => void;
     activeJobs?: RecruitmentJob[];
     orbitIndex: number;
@@ -117,6 +115,13 @@ interface PlanetCardProps {
     outpostFleetId?: string | null;
     /** The selected fleet, parked here, carrying Special Ops or Airborne troops: it can raid (MIL_COMMANDO_RAID). */
     raidFleetId?: string | null;
+}
+
+/** Time until a siege's next cycle, on the siege's own clock (mirrors WarHud). */
+function siegeCountdown(siege: any): string {
+    const cycleTicks = siege.cycleLengthTicks || SIEGE_CYCLE_TICKS;
+    const seconds = (cycleTicks - ((siege.tickCount ?? 0) % cycleTicks)) * TICK_REAL_SECONDS;
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 function PlanetCard({
@@ -132,11 +137,8 @@ function PlanetCard({
     onConstruct,
     onSurface,
     onSelect,
-    onBombard,
     onRetreat,
     onBattleReport,
-    onSetTactic,
-    onSetPrediction,
     onRecruitUnits,
     activeJobs = [],
     orbitIndex,
@@ -390,20 +392,28 @@ function PlanetCard({
                     )}
                     {/* Orbit: in-system fleets take it now; a fleet elsewhere is
                         sent here and takes it on arrival. Orbiting → leave. */}
-                    {selectedFleetId && (
+                    {selectedFleetId && (() => {
+                        // Leaving the orbit over your own invasion cuts the
+                        // beachhead's supply (orbit-state.ts): say so first.
+                        const feedsBeachhead = isOrbitedByFleet && planet.siege?.attackerEmpireId === playerFactionId;
+                        return (
                         <button
                             onClick={(e) => { e.stopPropagation(); onOrbit(planet.id); }}
-                            title={isOrbitedByFleet ? 'Leave orbit' : fleetInSystem ? 'Take orbit over this world' : 'Send the fleet here; it takes orbit on arrival'}
+                            title={feedsBeachhead ? 'Your troops below are supplied through this orbit. Leave and they start to starve.'
+                                : isOrbitedByFleet ? 'Leave orbit' : fleetInSystem ? 'Take orbit over this world' : 'Send the fleet here; it takes orbit on arrival'}
                             className={`flex-1 py-1 rounded text-[9px] font-bold transition-all flex items-center justify-center gap-1 border ${
-                                isOrbitedByFleet
+                                feedsBeachhead
+                                    ? 'bg-amber-500/15 border-amber-500/50 text-amber-300 hover:bg-amber-500/25'
+                                    : isOrbitedByFleet
                                     ? 'bg-indigo-500/30 border-indigo-400/60 text-indigo-100 hover:bg-indigo-500/20'
                                     : 'bg-indigo-600/20 hover:bg-indigo-600/35 border-indigo-500/30 text-indigo-400'
                             }`}
                         >
-                            <Crosshair size={9} />
-                            {isOrbitedByFleet ? 'LEAVE ORBIT' : fleetInSystem ? 'ORBIT' : 'JUMP & ORBIT'}
+                            {feedsBeachhead ? <AlertOctagon size={9} /> : <Crosshair size={9} />}
+                            {feedsBeachhead ? 'LEAVE ORBIT · CUTS SUPPLY' : isOrbitedByFleet ? 'LEAVE ORBIT' : fleetInSystem ? 'ORBIT' : 'JUMP & ORBIT'}
                         </button>
-                    )}
+                        );
+                    })()}
 
                     {/* Siege (if fleet is in orbit and planet is enemy-owned or unowned) */}
                     {isOrbitedByFleet && !isOwnedByPlayer && !planet.siege && (
@@ -433,39 +443,18 @@ function PlanetCard({
                         </div>
                     )}
 
-                    {/* Active Siege Tactics */}
-                    {planet.siege && planet.siege.aggressorEmpireId === playerFactionId && (
-                        <div className="flex gap-1 flex-1">
-                            <button
-                                onClick={(e) => { e.stopPropagation(); onBombard(planet.id); }}
-                                className={`flex-1 py-1 border rounded text-[9px] font-bold transition-all flex items-center justify-center gap-1 ${
-                                    planet.siege.bombardmentActive 
-                                    ? 'bg-orange-600/40 border-orange-400 text-white' 
-                                    : 'bg-orange-900/20 border-orange-700/30 text-orange-400'
-                                }`}
-                            >
-                                <Zap size={9} />
-                                {planet.siege.bombardmentActive ? 'BOMBARDING' : 'BOMBARD'}
-                            </button>
-                            <button
-                                onClick={(e) => { e.stopPropagation(); onRetreat(planet.id); }}
-                                className="flex-1 py-1 bg-slate-800/60 hover:bg-slate-700 border border-slate-600/40 rounded text-[9px] text-slate-300 font-bold"
-                            >
-                                RETREAT
-                            </button>
-                        </div>
-                    )}
-
-                    {/* Leave orbit */}
-                    {isOrbitedByFleet && (!planet.siege || planet.siege.aggressorEmpireId !== playerFactionId) && (
+                    {/* Call off your own invasion. Orbital strikes are aimed from the
+                        surface (WarHud call-ins), not fired blind from here. */}
+                    {planet.siege && planet.siege.attackerEmpireId === playerFactionId && (
                         <button
-                            onClick={(e) => { e.stopPropagation(); onOrbit(planet.id); }}
-                            className="py-1 px-2 bg-slate-800/60 hover:bg-slate-700/60 border border-slate-600/30 rounded text-[9px] text-slate-400 font-bold transition-all"
-                            title="Leave orbit"
+                            onClick={(e) => { e.stopPropagation(); onRetreat(planet.id); }}
+                            title="Call off the invasion and bring the troops home"
+                            className="flex-1 py-1 bg-slate-800/60 hover:bg-slate-700 border border-slate-600/40 rounded text-[9px] text-slate-300 font-bold"
                         >
-                            ✕
+                            WITHDRAW
                         </button>
                     )}
+
                 </div>
 
                 {/* Second action row: expansion & covert operations */}
@@ -537,54 +526,31 @@ function PlanetCard({
                                 <span className={`w-1.5 h-1.5 rounded-full ${planet.siege.phase === 'LANDING' ? 'bg-orange-500 animate-pulse' : 'bg-red-500'}`} />
                                 <span className="text-[9px] font-bold text-slate-300 uppercase tracking-widest">{planet.siege.phase}</span>
                             </div>
-                            <span className="text-[8px] text-slate-500 font-mono">CYCLE {planet.siege.cycleCount} | TICK {planet.siege.tickCount % 4}/4</span>
+                            <span className="text-[8px] text-slate-500 font-mono">CYCLE {planet.siege.cycleCount} · next in {siegeCountdown(planet.siege)}</span>
                         </div>
 
-                        {/* Stance & Prediction Command (Only if player is attacker or defender) */}
-                        {(planet.siege.attackerEmpireId === playerFactionId || planet.siege.defenderEmpireId === playerFactionId) && (
-                            <div className="grid grid-cols-2 gap-2">
-                                <div className="space-y-1">
-                                    <label className="text-[7px] text-slate-500 uppercase tracking-tighter">Next Stance</label>
-                                    <div className="flex gap-0.5">
-                                        {['AGGRESSIVE_ASSAULT', 'DEFENSIVE_HOLD', 'MANEUVER_AMBUSH'].map(s => {
-                                            const activeStance = planet.siege.attackerEmpireId === playerFactionId ? planet.siege.attackerState.selectedStance : planet.siege.defenderState.selectedStance;
-                                            return (
-                                                <button
-                                                    key={s}
-                                                    onClick={(e) => { e.stopPropagation(); onSetTactic?.(planet.id, s); }}
-                                                    className={`w-full py-1 rounded text-[7px] border transition-all ${
-                                                        activeStance === s ? 'bg-indigo-600/40 border-indigo-500 text-white shadow-[0_0_8px_rgba(99,102,241,0.4)]' : 'bg-slate-800/40 border-slate-700/50 text-slate-500 hover:text-slate-300'
-                                                    }`}
-                                                    title={s.replace('_', ' ')}
-                                                >
-                                                    {s[0]}
-                                                </button>
-                                            )
-                                        })}
+                        {/* Your side: the general fights it; the surface is where you
+                            take command (WarHud). Stances live there, once. */}
+                        {(planet.siege.attackerEmpireId === playerFactionId || planet.siege.defenderEmpireId === playerFactionId) && (() => {
+                            const side = planet.siege.attackerEmpireId === playerFactionId ? 'attacker' : 'defender';
+                            const war: any = planet.siege.districts;
+                            const general: string = war?.generals?.[side] ?? (side === 'attacker' ? 'aggressive' : 'defensive');
+                            const intent: string | undefined = war?.aiIntent?.[side];
+                            return (
+                                <div className="flex items-center gap-2 bg-slate-900/50 p-1.5 rounded border border-slate-700/30">
+                                    <div className="flex-1 min-w-0">
+                                        <div className="text-[7px] text-slate-500 uppercase tracking-widest">{general} general</div>
+                                        <div className="text-[9px] text-slate-300 truncate" title={intent}>{intent ?? 'Taking stock of the board.'}</div>
                                     </div>
+                                    <button
+                                        onClick={(e) => { e.stopPropagation(); onSurface(planet.id); }}
+                                        className="shrink-0 px-2 py-1 bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 rounded text-[9px] text-red-200 font-bold tracking-wider"
+                                    >
+                                        TAKE COMMAND
+                                    </button>
                                 </div>
-                                <div className="space-y-1">
-                                    <label className="text-[7px] text-slate-500 uppercase tracking-tighter">Predict Enemy</label>
-                                    <div className="flex gap-0.5">
-                                        {['AGGRESSIVE_ASSAULT', 'DEFENSIVE_HOLD', 'MANEUVER_AMBUSH'].map(s => {
-                                            const activePred = planet.siege.attackerEmpireId === playerFactionId ? planet.siege.attackerState.attackerPrediction : planet.siege.defenderState.defenderPrediction;
-                                            return (
-                                                <button
-                                                    key={s}
-                                                    onClick={(e) => { e.stopPropagation(); onSetPrediction?.(planet.id, s); }}
-                                                    className={`w-full py-1 rounded text-[7px] border transition-all ${
-                                                        activePred === s ? 'bg-emerald-600/40 border-emerald-500 text-white shadow-[0_0_8px_rgba(16,185,129,0.4)]' : 'bg-slate-800/40 border-slate-700/50 text-slate-500 hover:text-slate-300'
-                                                    }`}
-                                                    title={`Predict ${s.replace('_', ' ')}`}
-                                                >
-                                                    {s[0]}
-                                                </button>
-                                            )
-                                        })}
-                                    </div>
-                                </div>
-                            </div>
-                        )}
+                            );
+                        })()}
 
                         {/* Combat Meters */}
                         <div className="space-y-1.5">
@@ -1150,46 +1116,6 @@ function SystemContextPanel() {
         }
     };
 
-    const handleBombardPlanet = async (planetId: string) => {
-        try {
-            await dispatchOrder({
-                actionId: 'MIL_BOMBARD_PLANET',
-                factionId: playerFactionId || 'PLAYER_FACTION',
-                // `fleetId` is schema-required; its absence failed validation silently.
-                payload: { targetId: planetId, fleetId: selectedFleetId || '', mode: 'FORTIFICATION' },
-                label: 'Orbital bombardment',
-            });
-        } catch (err) {
-            console.error("Bombard failed:", err);
-        }
-    };
-
-    const handleSetGroundTactic = async (planetId: string, tacticId: string) => {
-        try {
-            await dispatchOrder({
-                actionId: 'MIL_SET_GROUND_TACTIC',
-                factionId: playerFactionId || 'PLAYER_FACTION',
-                payload: { planetId, tacticId },
-                label: 'Ground tactic change',
-            });
-        } catch (err) {
-            console.error("Set tactic failed:", err);
-        }
-    };
-
-    const handleSetGroundPrediction = async (planetId: string, tacticId: string) => {
-        try {
-            await dispatchOrder({
-                actionId: 'MIL_SET_GROUND_PREDICTION',
-                factionId: playerFactionId || 'PLAYER_FACTION',
-                payload: { planetId, tacticId },
-                label: 'Tactical prediction',
-            });
-        } catch (err) {
-            console.error("Set prediction failed:", err);
-        }
-    };
-
     const handleRecruitUnits = async (planetId: string, unitType: string, count: number) => {
         try {
             await dispatchOrder({
@@ -1697,10 +1623,7 @@ function SystemContextPanel() {
                                         onSiege={handleSiegePlanet}
                                         onConstruct={handleConstruct}
                                         onSurface={handleSurface}
-                                        onBombard={handleBombardPlanet}
                                         onRetreat={handleRetreatPlanet}
-                                        onSetTactic={handleSetGroundTactic}
-                                        onSetPrediction={handleSetGroundPrediction}
                                         onRecruitUnits={handleRecruitUnits}
                                         activeJobs={recruitmentJobs.filter(j => j.planetId === planet.id)}
                                         orbitIndex={i}

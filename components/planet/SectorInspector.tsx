@@ -195,15 +195,23 @@ export default function SectorInspector({ planet, surface, sector, occupant, onC
                     const onFront = (war.contested ?? []).includes(sector.index);
                     const isLZ = (war.landingZones ?? []).includes(sector.index);
                     const dug = Math.round(war.entrenchment?.[sector.index] ?? 0);
+                    // Labels from the viewer's side: the invader's ground is
+                    // friendly to the invader. Onlookers see invader/defender.
+                    const mySide = planet.siege.attackerEmpireId === playerFactionId ? 'attacker'
+                        : planet.siege.defenderEmpireId === playerFactionId ? 'defender' : null;
+                    const friendly = mySide !== null && held === mySide;
+                    const label = mySide === null ? (held === 'attacker' ? 'INVADER HELD' : 'DEFENDER HELD')
+                        : friendly ? 'FRIENDLY HELD' : 'ENEMY HELD';
+                    const tone = mySide === null ? (held === 'attacker' ? 'rose' : 'sky') : friendly ? 'sky' : 'rose';
                     return (
-                        <div className={`rounded border p-2.5 ${held === 'attacker' ? 'border-rose-500/40 bg-rose-500/10' : 'border-sky-500/40 bg-sky-500/10'}`}>
+                        <div className={`rounded border p-2.5 ${tone === 'rose' ? 'border-rose-500/40 bg-rose-500/10' : 'border-sky-500/40 bg-sky-500/10'}`}>
                             <div className="text-[8px] font-display tracking-[0.25em] text-slate-400 uppercase mb-1">Front Status</div>
-                            <div className={`text-[11px] font-display tracking-wider ${held === 'attacker' ? 'text-rose-300' : 'text-sky-300'}`}>
-                                {held === 'attacker' ? 'ENEMY HELD' : 'FRIENDLY HELD'}
+                            <div className={`text-[11px] font-display tracking-wider ${tone === 'rose' ? 'text-rose-300' : 'text-sky-300'}`}>
+                                {label}
                             </div>
                             <div className="mt-1 space-y-0.5">
                                 {onFront && <div className="text-[9px] text-amber-300">⚔ Contested — fighting here this cycle</div>}
-                                {isLZ && <div className="text-[9px] text-rose-300">▲ Enemy beachhead</div>}
+                                {isLZ && <div className={`text-[9px] ${mySide === 'attacker' ? 'text-sky-300' : 'text-rose-300'}`}>▲ {mySide === 'attacker' ? 'Your beachhead' : mySide === 'defender' ? 'Enemy beachhead' : 'Invader beachhead'}</div>}
                                 <div className="text-[9px] text-slate-400">Entrenchment {dug}%</div>
                             </div>
                         </div>
