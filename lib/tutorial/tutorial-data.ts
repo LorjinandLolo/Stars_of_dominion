@@ -2,8 +2,10 @@
 // Stars of Dominion — the guided tours.
 //
 // Three short tours instead of one long one. The first ("Your screen") starts
-// by itself on a player's first visit and walks every part of the main screen
-// once. The other two teach the two things testers got stuck on: how
+// by itself on a player's first visit and is kept to about a minute: the seven
+// things the campaign needs (scripts/tutorial-time-probe.ts counts it against
+// the twenty-minute budget). Stability, the season clock and the map overlays
+// are left to the guidebook. The other two teach the two things testers got stuck on: how
 // exploration works (ping, scan, survey, then settle) and what to build first.
 // The ? button in the top bar replays any of them. What to DO next is still
 // the goal card's job (lib/goals/first-week-goals.ts); depth lives in the
@@ -44,39 +46,11 @@ const SCREEN: TutorialStep[] = [
         category: 'economy',
     },
     {
-        id: 'stability',
-        title: 'Stability',
-        body: 'How willing your worlds are to follow you. Hunger, war weariness and unpopular policies drag it down; low stability means unrest, then rebellion.',
-        targetElementId: 'stability-meter',
-        category: 'economy',
-    },
-    {
-        id: 'season',
-        title: 'The Season Clock',
-        body: 'A season is one round of the game. This shows how long it has left. Everything runs in real time: a building takes minutes, research takes hours.',
-        targetElementId: 'season-clock',
-        category: 'time',
-    },
-    {
-        id: 'daily-brief',
-        title: 'Check In Once a Day',
-        body: 'Your daily brief: what happened while you were away, what is waiting on your answer, and the one thing worth doing next.',
-        targetElementId: 'daily-brief-button',
-        category: 'time',
-    },
-    {
         id: 'notifications',
-        title: 'Transmissions',
-        body: 'Battles, finished buildings, crises and messages land here. Click one and it opens whatever it is about.',
+        title: 'News',
+        body: 'Battles, finished buildings and messages land here; click one and it opens whatever it is about. The brief beside it sums up what happened while you were away.',
         targetElementId: 'notification-bell',
         category: 'navigation',
-    },
-    {
-        id: 'overlays',
-        title: 'Map Overlays',
-        body: 'Recolour the map: what you have charted, who is friend or foe, where you can settle, stability and trade. Charted and Settle are the ones to use while exploring.',
-        targetElementId: 'galaxy-overlay-controls',
-        category: 'galaxy',
     },
     {
         id: 'fleets',
@@ -88,7 +62,7 @@ const SCREEN: TutorialStep[] = [
     {
         id: 'goal',
         title: 'Your Next Goal',
-        body: 'Not sure what to do? This card always names one thing that moves your empire forward, how long it takes, and a button that opens the right screen.',
+        body: 'Start here. The campaign is seven goals and about twenty minutes: this card names the one to do now, how long it takes, and a button that opens the right screen.',
         targetElementId: 'goal-card',
         category: 'navigation',
     },
@@ -191,7 +165,7 @@ const BUILDING: TutorialStep[] = [
 ];
 
 export const TOURS: Record<TourId, Tour> = {
-    screen: { id: 'screen', title: 'Your screen', blurb: 'Every part of the main screen, once.', steps: SCREEN },
+    screen: { id: 'screen', title: 'Your screen', blurb: 'The main screen in a minute.', steps: SCREEN },
     exploration: { id: 'exploration', title: 'Exploring the stars', blurb: 'Ping, scan, survey, then settle.', steps: EXPLORATION },
     building: { id: 'building', title: 'Building your worlds', blurb: 'What to build first, and why.', steps: BUILDING },
 };

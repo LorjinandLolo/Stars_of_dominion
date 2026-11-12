@@ -69,7 +69,7 @@ export default function GoalCard() {
     // Only over the open map: every panel already has the player's attention.
     if (!current || activeTab !== 'galaxy' || briefOpen || systemPanelOpen) return null;
 
-    const { goal, number, total, progress, deepLink, waiting } = current;
+    const { goal, number, total, progress, deepLink, waiting, minutesLeft } = current;
     // Two stretches, each counted from 1: "Combat 4/7", then "Next step 2/6".
     const next = goal.phase === 'next';
     const stepNumber = next ? number - FIRST_WEEK_COUNT : number;
@@ -99,6 +99,9 @@ export default function GoalCard() {
                         <span className="text-[9px] font-display tracking-[0.18em] uppercase text-sky-300 shrink-0">
                             {stepLabel} {stepNumber}/{stepTotal}
                         </span>
+                        {!collapsed && !!minutesLeft && (
+                            <span className="text-[9px] text-slate-500 whitespace-nowrap">about {minutesLeft} min left</span>
+                        )}
                         {collapsed && (
                             <span className="text-[11px] text-slate-200 truncate">
                                 {waiting ? `${waiting.label} · ${remaining}` : goal.title}

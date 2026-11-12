@@ -50,7 +50,7 @@ import {
     MOVE_CAPITAL_COHESION_SHOCK, SECTOR_CAPITAL_FORTIFICATION, capitalRank, foundSectorCapitalBlocked, isSeat,
     moveCapitalBlocked, moveSeat, relocateFallenSeat,
 } from '../lib/government/capitals';
-import { QUICK_BUILD_SECONDS } from '../lib/construction/build-time';
+import { FIRST_WARSHIP_SECONDS } from '../lib/construction/build-time';
 import { DEED_AGENTS_RECRUITED, DEED_OPS_LAUNCHED } from '../lib/tech/deed-metrics';
 import { outpostBombarded, outpostCaptured, outpostOrder, surfaceLocked, tickOutposts } from '../lib/outposts/outpost-service';
 import { tickAIOutpostManagement } from '../lib/ai/outpost-ai';
@@ -1728,7 +1728,7 @@ function queueFormationRecruit(
     // A player's first warship is rushed: the campaign has a raid waiting on it.
     if (isFleet && !isCivilianShip(spec.classKey ?? '') && ((world as any).claimedFactionIds ?? []).includes(factionId)
         && !completedGoals(world, factionId).includes('commission_ships')) {
-        job.completesAt = Math.min(job.completesAt, world.nowSeconds + QUICK_BUILD_SECONDS);
+        job.completesAt = Math.min(job.completesAt, world.nowSeconds + FIRST_WARSHIP_SECONDS);
     }
     // Built at a camp world's yard: the labour gangs (lib/camps).
     {

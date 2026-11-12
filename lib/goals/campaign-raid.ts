@@ -11,8 +11,8 @@ import { RNG, seedFromString } from '../trade-system/rng';
 import { fireNotification } from '../time/notification-hooks';
 import { currentGoal } from './first-week-goals';
 
-/** Twenty real minutes at 15x. */
-export const RAID_PATIENCE = 18_000;
+/** Four real minutes at 15x: a player with no warship at home must not lose the campaign's twenty to it. */
+export const RAID_PATIENCE = 3_600;
 /** Below one patrol craft, so a player's first warship wins. */
 const RAIDER_POWER = 4;
 

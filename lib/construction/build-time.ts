@@ -35,6 +35,9 @@ export const QUICK_BUILDS = 3;
 /** Two real minutes at 15x. */
 export const QUICK_BUILD_SECONDS = 1800;
 
+/** A player's first warship: one real minute, because the campaign's raid waits on it. */
+export const FIRST_WARSHIP_SECONDS = 900;
+
 /** Is this building one a quick build can cover? Set pieces never are. */
 export function quickBuildApplies(planet: { quickBuildsLeft?: number } | null | undefined, def: Timed): boolean {
     return (planet?.quickBuildsLeft ?? 0) > 0 && !def.buildTimeIsAbsolute;

@@ -1,11 +1,13 @@
 // lib/goals/first-week-goals.ts
-// Stars of Dominion — the two-hour campaign, then the next steps.
+// Stars of Dominion — the twenty-minute campaign, then the next steps.
 //
 // A new player does not need eighteen tutorial steps; they need to know the one
 // thing that moves their empire forward next. The campaign runs five chapters,
 // one mechanic each: build and explore, research, combat (a first warship, then
 // a staged pirate raid, lib/goals/campaign-raid.ts), espionage and diplomacy.
-// First uses are rushed so it fits in two hours, and Skip finishes it at once.
+// First uses are rushed so it fits in twenty minutes (each goal carries its
+// share in `minutes`; scripts/tutorial-time-probe.ts holds the waits to it), and
+// Skip finishes it at once.
 // Then "next steps" point at what the campaign never touches: a second world, a
 // station, policy, ground troops, outposts and a third system. Each has
 // one line of hint, how long it takes in real time,
@@ -34,7 +36,7 @@ import {
     DEED_TROOPS_RAISED,
 } from '@/lib/tech/deed-metrics';
 import { ORBITAL_STRUCTURE_BY_ID } from '@/data/orbital-structures';
-import { baseBuildSeconds, QUICK_BUILDS } from '@/lib/construction/build-time';
+import { baseBuildSeconds, FIRST_WARSHIP_SECONDS, QUICK_BUILDS } from '@/lib/construction/build-time';
 import { CIVILIAN_SHIPS, isCivilianShip } from '@/lib/combat/civilian-ships';
 import { heldSystemCount } from '@/lib/government/admin-capacity';
 import { formatSimAsClock } from '@/lib/time/galactic-time';
@@ -96,6 +98,8 @@ export interface GoalDef {
     measure?: (world: WorldLike, factionId: string) => number;
     /** Campaign chapter; the card names it. Goals with `phase: 'next'` have none. */
     chapter?: string;
+    /** Campaign goals only: real minutes it should take, reading and waiting together. */
+    minutes?: number;
     /** 'next' goals come after the campaign; the card labels them "Next step". */
     phase?: 'next';
     target: number;
@@ -117,6 +121,7 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         chapter: 'Build and explore',
         id: 'first_buildings',
+        minutes: 2,
         title: 'Start your first building',
         hint: 'Open your capital and go to Build. Your first three buildings go up in two minutes, and your builder ship works a third site. Pick a mine or a farm.',
         takes: 'About 2 minutes',
@@ -133,10 +138,11 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         chapter: 'Build and explore',
         id: 'survey_three',
+        minutes: 4,
         title: 'Survey three systems',
         hint: 'Your exploration ship is at home. Send it to a nearby system: it surveys the moment it arrives, for free. Only surveyed worlds can be settled.',
         takes: 'A few minutes per system, travel included',
-        meanwhile: 'Open your capital and queue a building: they take 10 minutes to a few hours, so keep one going.',
+        meanwhile: 'Open your capital and queue the rest of your quick buildings.',
         metrics: [DEED_SYSTEMS_SURVEYED],
         target: 3,
     },
@@ -146,19 +152,21 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
         // then the research council keeps the slot busy, but never on a fork:
         // the player's order takes the council's slot over.
         id: 'start_research',
+        minutes: 2,
         title: 'Choose your first research',
-        hint: 'Open Research: the card at the top names a good first project, press Start. Crash, at the top of the page, buys it four times the speed. Nothing early is permanent; the amber Fork cards stay shut until you finish that tree\'s tier I.',
-        takes: 'Starts at once. Tier I takes a few hours, or about one on a crash program',
-        meanwhile: 'Research runs on its own. When it finishes, your research council picks the next one unless you do.',
+        hint: 'Open Research: the card at the top names a good first project, press Start. That is the whole goal: research then runs on its own.',
+        takes: 'One click. You do not wait for it to finish',
+        meanwhile: 'When it finishes, your research council picks the next one unless you do. Crash, at the top of the page, buys four times the speed.',
         metrics: [DEED_RESEARCH_STARTED],
         target: 1,
     },
     {
         chapter: 'Combat',
         id: 'commission_ships',
+        minutes: 2,
         title: 'Commission a warship',
         hint: 'Open your capital, go to Build, then Ships, and lay down a warship. Your first one is rushed. It waits in orbit, in your capital\'s reserve.',
-        takes: 'About 2 minutes for your first',
+        takes: `About ${FIRST_WARSHIP_SECONDS / SIM_SECONDS_PER_REAL_SECOND} seconds for your first`,
         meanwhile: 'Keep your exploration ship moving and a building going.',
         metrics: [],
         measure: (world, factionId) => mapValues(world?.movement?.fleets).some((f: any) => f?.factionId === factionId
@@ -168,9 +176,10 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         chapter: 'Combat',
         id: 'repel_raid',
+        minutes: 2,
         title: 'Drive off the raiders',
         hint: 'Pirates have jumped into your home system. Warships fight on their own whoever is at war with them there, so keep yours at home and watch. Open your capital, then Forces, to see what you have.',
-        takes: 'A few minutes',
+        takes: 'About a minute',
         meanwhile: 'Later, the Forces tab musters reserve ships and troops into a task force you can send anywhere.',
         metrics: [],
         measure: (world, factionId) => isVeteran(world, factionId) || capitalRecord(world, factionId)?.campaignRaid?.done ? 1 : 0,
@@ -179,10 +188,11 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         chapter: 'Espionage',
         id: 'first_op',
+        minutes: 3,
         title: 'Put a spy in the field',
-        hint: 'Open Intelligence, recruit an agent, then launch an operation on a neighbour. Spies are how you learn what a rival is really building.',
+        hint: 'Open Intelligence and recruit an agent: that closes this goal. Spies are how you learn what a rival is really building.',
         takes: 'Instant to recruit',
-        meanwhile: 'An exposed spy is a diplomatic incident: read the risk before you launch.',
+        meanwhile: 'Next, launch an operation on a neighbour. An exposed spy is a diplomatic incident: read the risk first.',
         metrics: [DEED_OPS_LAUNCHED, DEED_AGENTS_RECRUITED],
         measure: (world, factionId) => isVeteran(world, factionId) ? 1
             : getMetric(world as any, factionId, DEED_OPS_LAUNCHED) + getMetric(world as any, factionId, DEED_AGENTS_RECRUITED),
@@ -191,8 +201,9 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         chapter: 'Diplomacy',
         id: 'reach_out',
+        minutes: 2,
         title: 'Reach out to a neighbour',
-        hint: 'Send an envoy or sign a pact in Diplomacy. Nobody holds a galaxy alone.',
+        hint: 'Open Diplomacy, pick any empire and send an envoy. Nobody holds a galaxy alone.',
         takes: 'Instant',
         meanwhile: 'Your daily brief will tell you how they answer.',
         metrics: [DEED_TREATIES_SIGNED, DEED_ENVOYS_SENT],
@@ -319,6 +330,14 @@ export function skipCampaign(world: WorldLike, factionId: string): void {
     world.firstWeekGoals.set(factionId, state);
 }
 
+/** Real minutes the whole campaign should take a new player, the first tour included. */
+export const CAMPAIGN_MINUTES = 20;
+
+/** Minutes of campaign still ahead: every campaign goal not yet stamped. */
+export function campaignMinutesLeft(completedAt: GoalState['completedAt'] = {}): number {
+    return FIRST_WEEK_GOALS.reduce((sum, g) => sum + (g.phase !== 'next' && completedAt[g.id] === undefined ? g.minutes ?? 0 : 0), 0);
+}
+
 export interface GoalAdvance {
     factionId: string;
     completed: GoalDef;
@@ -371,6 +390,8 @@ export interface CurrentGoal {
     deepLink: GoalDeepLink;
     /** The goal's work already under way, if any: what, and when it lands. */
     waiting: GoalWait | null;
+    /** Real minutes of campaign left, this goal included. Null on a next step. */
+    minutesLeft: number | null;
 }
 
 export interface GoalWait {
@@ -396,6 +417,7 @@ export function currentGoal(world: WorldLike, factionId: string): CurrentGoal | 
         progress: Math.min(goal.target, goalProgress(world, factionId, goal)),
         deepLink: deepLinkFor(world, factionId, goal.id),
         waiting: goalWait(world, factionId, goal.id),
+        minutesLeft: goal.phase === 'next' ? null : campaignMinutesLeft(state.completedAt),
     };
 }
 
