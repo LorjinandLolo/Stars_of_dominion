@@ -62,7 +62,7 @@ const SCREEN: TutorialStep[] = [
     {
         id: 'goal',
         title: 'Your Next Goal',
-        body: 'Start here. The campaign is seven goals and about twenty minutes: this card names the one to do now, how long it takes, and a button that opens the right screen.',
+        body: 'Start here. The campaign is seven goals and about twenty minutes, with five next steps after it: this card names the one to do now, how long it takes, and a button that opens the right screen.',
         targetElementId: 'goal-card',
         category: 'navigation',
     },

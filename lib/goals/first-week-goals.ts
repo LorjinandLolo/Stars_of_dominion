@@ -1,5 +1,6 @@
 // lib/goals/first-week-goals.ts
-// Stars of Dominion — the twenty-minute campaign, then the next steps.
+// Stars of Dominion — the tutorial: a twenty-minute campaign, then the next steps,
+// the whole of it inside forty minutes.
 //
 // A new player does not need eighteen tutorial steps; they need to know the one
 // thing that moves their empire forward next. The campaign runs five chapters,
@@ -98,7 +99,7 @@ export interface GoalDef {
     measure?: (world: WorldLike, factionId: string) => number;
     /** Campaign chapter; the card names it. Goals with `phase: 'next'` have none. */
     chapter?: string;
-    /** Campaign goals only: real minutes it should take, reading and waiting together. */
+    /** Real minutes it should take, reading and waiting together. A goal without it is open-ended and outside the tutorial's clock. */
     minutes?: number;
     /** 'next' goals come after the campaign; the card labels them "Next step". */
     phase?: 'next';
@@ -213,6 +214,7 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         id: 'settle_world',
         phase: 'next',
+        minutes: 4,
         title: 'Settle a second world',
         hint: 'Pick a surveyed, unclaimed planet and settle it (20,000 credits). Your empire starts with one world; this is the second.',
         takes: 'Instant once you can pay',
@@ -223,24 +225,28 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         id: 'build_shipyard',
         phase: 'next',
+        minutes: 2,
         // Every capital starts with a Fleet Drydock in orbit; the station is
         // what the bigger yards (cruisers and up) and most orbital modules hang on.
-        title: 'Raise a Space Station over your capital',
-        hint: 'Your Fleet Drydock lays patrol craft and corvettes. A Space Station is the hub the rest of your orbit hangs on: the Advanced Spaceyard that lays cruisers, defences, depots. In your capital’s Orbital tab (or click the station beside the planet), build a Space Station.',
+        title: 'Lay down a Space Station over your capital',
+        hint: 'Your Fleet Drydock lays patrol craft and corvettes. A Space Station is the hub the rest of your orbit hangs on: the Advanced Spaceyard that lays cruisers, defences, depots. In your capital’s Orbital tab (or click the station beside the planet), order a Space Station. Ordering it closes this goal.',
         takes: `about ${STATION_TIME}`,
-        meanwhile: 'This is a check-back-later goal. Queue it, then go and meet your neighbours in Diplomacy.',
+        meanwhile: 'It builds while you carry on; you will be told when it stands.',
         metrics: [DEED_STATIONS_BUILT],
-        // A station raised before this goal existed counts too.
+        // A station raised before this goal existed counts too, and so does one
+        // on the slip: it takes most of an hour, and the tutorial does not wait for it.
         measure: (world, factionId) => Math.max(getMetric(world as any, factionId, DEED_STATIONS_BUILT),
             mapValues(world?.construction?.planets).some((p: any) => p?.ownerId === factionId
-                && (p?.orbital?.slots ?? []).some((s: any) => ORBITAL_STRUCTURE_BY_ID[s?.structureId]?.category === 'station' && (s.state === 'active' || s.state === 'damaged'))) ? 1 : 0),
+                && ((p?.orbital?.slots ?? []).some((s: any) => ORBITAL_STRUCTURE_BY_ID[s?.structureId]?.category === 'station' && (s.state === 'active' || s.state === 'damaged'))
+                    || (p?.orbital?.buildQueue ?? []).some((o: any) => ORBITAL_STRUCTURE_BY_ID[o?.structureId]?.category === 'station'))) ? 1 : 0),
         target: 1,
     },
     {
         id: 'enact_policy',
         phase: 'next',
+        minutes: 3,
         title: 'Set your first policy',
-        hint: 'In Empire → Government, enact a policy. You hold three policy slots, and each policy costs political capital, which grows with approval and legitimacy. Pick what your people want.',
+        hint: 'In Empire → Government, enact a policy. You hold three policy slots, and each policy costs political capital, which grows with approval and legitimacy; finishing the campaign gave you enough for your first.',
         takes: 'Instant; a reform before the chamber waits for its vote',
         meanwhile: 'Approval moves slowly. Your daily brief shows where it is heading.',
         metrics: [DEED_POLICIES_PROPOSED],
@@ -249,6 +255,7 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
     {
         id: 'raise_troops',
         phase: 'next',
+        minutes: 3,
         title: 'Raise ground troops',
         hint: 'Ships hold the sky; troops take and hold worlds. Open your capital, go to Build, then Troops, and recruit infantry. Every army and ship costs Materiel and every attack spends Ammo: both sit in the top bar, refilled by your factories each cycle.',
         takes: 'Seconds to minutes per unit',
@@ -261,9 +268,10 @@ export const FIRST_WEEK_GOALS: readonly GoalDef[] = [
         // could take, run through its crises until it grows.
         id: 'found_outpost',
         phase: 'next',
+        minutes: 5,
         title: 'Found an outpost',
-        hint: 'Lay down a Builder Ship at your shipyard, fly it to a surveyed system and spend it on an empty world (OUTPOST on the world). Dead rock works too.',
-        takes: `About ${simClockOf(CIVILIAN_SHIPS.builder.buildSeconds)} for the ship, then the flight`,
+        hint: 'Fly Builder 1, the builder ship you started with, to a surveyed system and spend it on an empty world (OUTPOST on the world). Dead rock works too.',
+        takes: `A minute or two of flight. A new builder ship takes about ${simClockOf(CIVILIAN_SHIPS.builder.buildSeconds)} at your shipyard`,
         meanwhile: 'Outposts live in shifts of five minutes: open it from Economy → Outposts and answer its crises.',
         metrics: [],
         measure: (world, factionId) => mapValues(world?.construction?.planets).filter((p: any) => p?.ownerId === factionId && p?.outpost).length,
@@ -330,12 +338,22 @@ export function skipCampaign(world: WorldLike, factionId: string): void {
     world.firstWeekGoals.set(factionId, state);
 }
 
-/** Real minutes the whole campaign should take a new player, the first tour included. */
+/** Real minutes the campaign alone should take a new player, the first tour included. */
 export const CAMPAIGN_MINUTES = 20;
+/** The whole tutorial, campaign and next steps: no shorter than the first, no longer than the second. */
+export const TUTORIAL_MIN_MINUTES = 20;
+export const TUTORIAL_MAX_MINUTES = 40;
+/** Political capital handed over when the campaign closes, so the first policy is not an hour's wait. */
+export const CAMPAIGN_MANDATE_CAPITAL = 30;
 
 /** Minutes of campaign still ahead: every campaign goal not yet stamped. */
 export function campaignMinutesLeft(completedAt: GoalState['completedAt'] = {}): number {
     return FIRST_WEEK_GOALS.reduce((sum, g) => sum + (g.phase !== 'next' && completedAt[g.id] === undefined ? g.minutes ?? 0 : 0), 0);
+}
+
+/** Minutes of the whole tutorial still ahead, next steps included. */
+export function tutorialMinutesLeft(completedAt: GoalState['completedAt'] = {}): number {
+    return FIRST_WEEK_GOALS.reduce((sum, g) => sum + (completedAt[g.id] === undefined ? g.minutes ?? 0 : 0), 0);
 }
 
 export interface GoalAdvance {
@@ -390,7 +408,7 @@ export interface CurrentGoal {
     deepLink: GoalDeepLink;
     /** The goal's work already under way, if any: what, and when it lands. */
     waiting: GoalWait | null;
-    /** Real minutes of campaign left, this goal included. Null on a next step. */
+    /** Real minutes of tutorial left, this goal included. Null once only open-ended goals remain. */
     minutesLeft: number | null;
 }
 
@@ -417,7 +435,7 @@ export function currentGoal(world: WorldLike, factionId: string): CurrentGoal | 
         progress: Math.min(goal.target, goalProgress(world, factionId, goal)),
         deepLink: deepLinkFor(world, factionId, goal.id),
         waiting: goalWait(world, factionId, goal.id),
-        minutesLeft: goal.phase === 'next' ? null : campaignMinutesLeft(state.completedAt),
+        minutesLeft: goal.minutes ? tutorialMinutesLeft(state.completedAt) : null,
     };
 }
 

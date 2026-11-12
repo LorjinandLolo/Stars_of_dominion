@@ -93,7 +93,7 @@ import { commissionWarfleet } from '../lib/ai/war-ai';
 const ADVISOR_REPLAYS: Record<string, (world: any, factionId: string) => boolean> = {
     warfleet: (world, factionId) => commissionWarfleet(world, factionId, queueAdvisorOrder) !== null,
 };
-import { completedGoals, skipCampaign, tickFirstWeekGoals } from '../lib/goals/first-week-goals';
+import { CAMPAIGN_MANDATE_CAPITAL, completedGoals, skipCampaign, tickFirstWeekGoals } from '../lib/goals/first-week-goals';
 import { tickCampaignRaids } from '../lib/goals/campaign-raid';
 import { unlocksForGoal } from '../lib/goals/dock-unlocks';
 import { GroundSiegeEngine } from '../lib/combat/siege/siege-engine';
@@ -200,7 +200,7 @@ import { createOffer, respondToOffer, withdrawOffer, breakTreaty, registerActOfW
 import { launchGambit, respondToGambit } from '../lib/diplomacy/gambit-service';
 import { evaluateSupportAndApply } from '../lib/diplomacy/mandate-service';
 import { ensureEmpirePostures } from '../lib/politics/posture-bootstrap';
-import { ensureGovernments, spendPoliticalCapital, getGovernment } from '../lib/government/government-service';
+import { ensureGovernments, grantPoliticalCapital, spendPoliticalCapital, getGovernment } from '../lib/government/government-service';
 import { enactPolicy, repealPolicy } from '../lib/government/policy-service';
 import { ensureHeadsOfState } from '../lib/government/succession-service';
 import { ensureCabinets, appointMinister, dismissMinister, getMinister, APPOINT_MINISTER_COST, DISMISS_MINISTER_COST } from '../lib/government/cabinet-service';
@@ -1228,6 +1228,11 @@ async function runGameTick() {
                 // The first week ends here; the three next steps follow.
                 const weekLine = next?.phase === 'next' && advance.completed.phase !== 'next'
                     ? 'The campaign is done. ' : '';
+                // A first mandate: political capital starts at nothing, and the
+                // policy step would otherwise wait on a strategic tick or two.
+                if (weekLine) {
+                    try { grantPoliticalCapital(world, advance.factionId, CAMPAIGN_MANDATE_CAPITAL, 'the campaign is done'); } catch { /* no government */ }
+                }
                 fireNotification({
                     id: `goal-${advance.factionId}-${advance.completed.id}`,
                     factionId: advance.factionId,
