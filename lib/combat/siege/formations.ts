@@ -72,6 +72,8 @@ export interface Formation {
      * level fights VET_STEP harder (district-battle.ts).
      */
     xp?: number;
+    /** It has been held in reserve and committed: it cannot go back (reserves.ts). */
+    reserveSpent?: boolean;
 }
 
 export const VET_XP_PER_LEVEL = 3;

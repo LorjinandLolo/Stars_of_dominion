@@ -20,6 +20,8 @@
 // Outposts still growing (lib/outposts) count toward neither: they pay their
 // own way in shifts. A graduated one is a colony like any other.
 
+import { devEffects } from '../development/ladder';
+
 export const ADMIN_BASE_SYSTEMS = 6;
 export const ADMIN_PER_CENTER = 3;
 export const ADMIN_CENTER_ID = 'administrative_center';
@@ -55,14 +57,17 @@ export interface AdminStatus {
 export function adminStatus(planets: Iterable<PlanetLike>, factionId: string): AdminStatus {
     const systems = new Set<string>();
     let centers = 0;
+    let cities = 0;
     for (const p of planets) {
         if (!countsAsHolding(p, factionId)) continue;
         systems.add(p.systemId);
+        // A great city administers more than itself (lib/development/ladder.ts).
+        cities += devEffects(p as any).admin;
         for (const t of p.tiles ?? []) {
             if (t?.buildingId === ADMIN_CENTER_ID && t.constructionState === 'active') centers++;
         }
     }
-    const capacity = ADMIN_BASE_SYSTEMS + ADMIN_PER_CENTER * centers;
+    const capacity = ADMIN_BASE_SYSTEMS + ADMIN_PER_CENTER * centers + cities;
     return { systems: systems.size, capacity, centers, over: Math.max(0, systems.size - capacity) };
 }
 

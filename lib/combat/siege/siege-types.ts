@@ -168,6 +168,20 @@ export interface DistrictWarState {
     massing?: Array<{ side: 'attacker' | 'defender'; sector: number }>;
     /** The last round's orders, all shown: who read whom. */
     commandReport?: import('./command-orders').CommandReport;
+    /** Pieces held off the board (reserves.ts). NOT in `formations`. Served per side. */
+    reserve?: import('./reserves').ReservePiece[];
+    /** Where each side's reserve has been ordered in. Served per side. */
+    reserveCommit?: Partial<Record<'attacker' | 'defender', import('./reserves').ReserveCommit>>;
+    /** Reserves that came onto the board last round: both sides saw them arrive. */
+    reserveLanded?: import('./reserves').ReserveLanding[];
+    /** The general has already set its reserve aside (once a siege). */
+    reserveAuto?: Partial<Record<'attacker' | 'defender', boolean>>;
+    /** What each side's scouts reported this round (recon.ts). Served per side. */
+    recon?: import('./recon').ReconFinding[];
+    /** What each side's research changes about this battle (edges.ts); a side sees only its own. */
+    edges?: Partial<Record<'attacker' | 'defender', import('./edges').GroundEdge>>;
+    /** How large the enemy's reserve looks, as a word. Only on a served fog view. */
+    enemyReserve?: import('./reserves').ReserveWord;
     /** The weather the next cycle is fought in (chaos.ts rollWeather). */
     weather?: import('./chaos').WeatherState;
     /** What the last resolved cycle did, beat by beat (battle-beats.ts). Display only. */

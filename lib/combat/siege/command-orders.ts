@@ -28,6 +28,7 @@
 import type { PlanetSurface } from '../../planet-surface/types';
 import type { DistrictWarState } from './siege-types';
 import type { FormationSide } from './formations';
+import { BASE_POINTS, edgeOf } from './edges';
 import { buildAdjacency, controllerOf, isPassable } from './district-front';
 import type { DistrictBuff } from './moments';
 
@@ -71,7 +72,10 @@ export interface CommandReport {
     reveals: CommandReveal[];
 }
 
-export const COMMAND_POINTS = 3;
+/** Command points a round before research (edges.ts); a side's own count is `pointsOf`. */
+export const COMMAND_POINTS = BASE_POINTS;
+/** Command points this side gets a round. */
+export const pointsOf = (war: DistrictWarState, side: FormationSide): number => edgeOf(war, side).points;
 export const MAIN_EFFORT_MULT = 1.15;
 export const BRACE_MULT = 1.35;
 /** Will gained for bracing the real blow, and for a feint that drew a brace. */
@@ -107,13 +111,13 @@ export function budgetFor(war: DistrictWarState, side: FormationSide, round: num
 /** Points the side still has in `round` (does not start a budget). */
 export function pointsLeft(war: DistrictWarState, side: FormationSide, round: number): number {
     const have = (war as CommandWar).command?.[side];
-    return COMMAND_POINTS - (have && have.round === round ? have.spent : 0);
+    return pointsOf(war, side) - (have && have.round === round ? have.spent : 0);
 }
 
 /** Spends one point; false (and nothing spent) when the side has none left. */
 export function spendPoint(war: DistrictWarState, side: FormationSide, round: number): boolean {
     const b = budgetFor(war, side, round);
-    if (b.spent >= COMMAND_POINTS) return false;
+    if (b.spent >= pointsOf(war, side)) return false;
     b.spent++;
     return true;
 }
@@ -125,7 +129,7 @@ export function spendPoint(war: DistrictWarState, side: FormationSide, round: nu
 export function takeCommand(war: DistrictWarState, side: FormationSide, round: number): string | null {
     const b = budgetFor(war, side, round);
     if (b.tookCommand) return null;
-    if (b.spent >= COMMAND_POINTS) return 'No command points left this round: your general has the army until the next one.';
+    if (b.spent >= pointsOf(war, side)) return 'No command points left this round: your general has the army until the next one.';
     b.spent++;
     b.tookCommand = true;
     return null;

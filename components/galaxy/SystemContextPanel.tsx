@@ -20,6 +20,7 @@ import { bodySummary } from '@/components/planet/bodyVisuals';
 import NativesPanel from './NativesPanel';
 import CampPanel from './CampPanel';
 import CapitalPanel, { CapitalBadge, useExpectedFight } from './CapitalPanel';
+import DevelopmentPanel, { DevelopmentBadge } from './DevelopmentPanel';
 import DoomsdayPanel from './DoomsdayPanel';
 import { SIEGE_CYCLE_TICKS, TICK_REAL_SECONDS } from '@/lib/combat/siege/siege-pacing';
 import { surfaceGuns, gunTargetOf, GUN_TARGETS, GUN_TARGET_LABEL, GUN_TARGET_HINT } from '@/lib/combat/surface-guns';
@@ -279,6 +280,7 @@ function PlanetCard({
 
                     {/* Owner pip */}
                     <div className="flex items-center gap-1 flex-shrink-0">
+                        <DevelopmentBadge planet={planet} />
                         <CapitalBadge planet={planet} />
                         {isOrbitedByFleet && (
                             <div className="flex items-center gap-0.5 text-[9px] font-bold text-indigo-400 bg-indigo-900/40 px-1.5 py-0.5 rounded border border-indigo-500/30">
@@ -619,6 +621,8 @@ function PlanetCard({
                 {isOwnedByPlayer && <CampPanel planet={planet} />}
                 {/* Capital worlds (lib/government/capitals.ts) */}
                 {isOwnedByPlayer && !planet.siege && <CapitalPanel planet={planet} />}
+                {/* The development ladder (lib/development/ladder.ts) */}
+                {isOwnedByPlayer && <DevelopmentPanel planet={planet} />}
                 {/* Terror bombing, glassing, the World Breaker (lib/combat/planet-ruin.ts) */}
                 <DoomsdayPanel planet={planet} />
 

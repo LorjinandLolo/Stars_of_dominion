@@ -5,6 +5,7 @@ import { militaryTree } from './trees/military';
 import { economyTree } from './trees/economy';
 import { diplomacyTree } from './trees/diplomacy';
 import { infrastructureTree } from './trees/infrastructure';
+import { applyPerks } from './perks';
 
 /**
  * lib/tech/techData.ts
@@ -18,6 +19,9 @@ const techs: Tech[] = [
     ...diplomacyTree,
     ...infrastructureTree
 ];
+
+// Techs that change the ground war and the development ladder (lib/tech/perks.ts).
+applyPerks(techs);
 
 // Register all technologies in the registry
 techs.forEach(tech => registry.register(tech));

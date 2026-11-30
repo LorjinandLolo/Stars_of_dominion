@@ -40,11 +40,21 @@ import { CRASH_SPEED, crashCost } from '../lib/tech/crash-program';
 import { MAX_QUEUE, fillSlotsFromQueue, researchPath } from '../lib/tech/queue';
 import { REFORM_COHESION_SHOCK, applyReform } from '../lib/tech/reform';
 import { PLAYER_TEMPERAMENTS } from '../lib/ai/ground-general';
-import { GROUND_HANDS_ON, fastForward, markHandsOn, markReady, shouldResolveEarly, sideOf } from '../lib/combat/siege/ready';
-import { isBroken, nextWill, openingWill, willChange, type Commander, type SiegeWill, type WillCycle } from '../lib/combat/siege/will';
+import { GROUND_HANDS_ON, fastForward, isAway, markHandsOn, markReady, shouldResolveEarly, sideOf } from '../lib/combat/siege/ready';
+import {
+    RESERVE_HABITS, WILL_RESERVE_IN, allPieces, autoReserve, cancelCommit, commitBlocked, hold, holdBlocked, landReserves,
+    orderCommit, unhold, type ReserveLanding,
+} from '../lib/combat/siege/reserves';
+import { pruneRecon, reconBlocked, scout } from '../lib/combat/siege/recon';
+import { setEdges } from '../lib/combat/siege/edges';
+import { groundEdge, hasPerk } from '../lib/tech/perk-readers';
+import { buildStory, logRound, type BattleLog } from '../lib/combat/siege/battle-story';
+import { devEffects, tierOf } from '../lib/development/ladder';
+import { finishDevelopmentWorks, raiseSummary, raiseWorld } from '../lib/development/development-service';
+import { WILL_PER_LOSS_SHARE, isBroken, nextWill, openingWill, willChange, type Commander, type SiegeWill, type WillCycle } from '../lib/combat/siege/will';
 import {
     COMMAND_HABITS, COMMAND_LABEL, autoOrders, cancelOrder, commandBlocked, commandBuffs, gaveOrders, placeOrder,
-    resolveCommand, spendPoint, takeCommand, type CommandKind,
+    resolveCommand, spendPoint, takeCommand, type CommandKind, type CommandReveal,
 } from '../lib/combat/siege/command-orders';
 import {
     MOVE_CAPITAL_COHESION_SHOCK, SECTOR_CAPITAL_FORTIFICATION, capitalRank, foundSectorCapitalBlocked, isSeat,
@@ -131,6 +141,7 @@ import {
     digIn,
     CAPITAL_SECTOR,
     CAPITAL_FALL_CYCLES,
+    isPassable,
 } from '../lib/combat/siege/district-front';
 import { nextMorale } from '../lib/combat/siege/army-morale';
 import { defaultGarrison, DEFAULT_GARRISON_TROOPS } from '../lib/combat/siege/garrison';
@@ -1212,6 +1223,8 @@ async function runGameTick() {
 
         // 4. Seeding & Administrative recalculations ────────────────────────
         processSieges(world);
+        // The development ladder: place worlds on it, finish works that are due.
+        finishDevelopmentWorks(world);
         recalculateSystemControl(world);
 
         // First-week goals (Item 4 of the casual-play spec): read each human
@@ -2638,6 +2651,15 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             break;
         }
 
+        case 'DEV_RAISE_WORLD': {
+            // payload: { planetId } — one rung up the development ladder
+            // (lib/development/ladder.ts). Credits and metals are taken here.
+            const why = raiseWorld(world, factionId, payload.planetId);
+            if (why) { recordOrderFailure(world, factionId, actionId, why); break; }
+            console.log(`[Order] ${factionId}: ${raiseSummary(world.construction.planets.get(payload.planetId))}`);
+            break;
+        }
+
         case 'MIL_COMMAND_ORDER': {
             // payload: { planetId, kind, sectorIndex } or { planetId, cancel: orderId }
             // Main effort, feint, brace (lib/combat/siege/command-orders.ts).
@@ -2647,6 +2669,41 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             const side = siege ? sideOf(siege, factionId) : null;
             if (!side || !war?.formations?.length) { recordOrderFailure(world, factionId, actionId, 'You have no ground war on that world.'); break; }
             const round = siege.cycleCount + 1;
+            // The reserve (lib/combat/siege/reserves.ts): { hold | unhold: formationId },
+            // { commit: sectorIndex }, { cancelCommit: true }.
+            if (payload.hold) {
+                const why = holdBlocked(war, side, String(payload.hold));
+                if (why) { recordOrderFailure(world, factionId, actionId, why); break; }
+                hold(war, side, String(payload.hold), round);
+                break;
+            }
+            if (payload.unhold) {
+                const why = unhold(war, side, String(payload.unhold), round);
+                if (why) recordOrderFailure(world, factionId, actionId, why);
+                break;
+            }
+            if (payload.cancelCommit) {
+                if (!cancelCommit(war, side, round)) recordOrderFailure(world, factionId, actionId, 'The reserve is already on its way.');
+                break;
+            }
+            if (payload.commit != null) {
+                const surf = generateSurface(planet.id, planet.planetType, planet.tags);
+                const at = Number(payload.commit);
+                const why = commitBlocked(surf, war, side, at, round);
+                if (why) { recordOrderFailure(world, factionId, actionId, why); break; }
+                orderCommit(war, side, at, round);
+                console.log(`[Order] ${factionId}: reserve committed at district ${at} on ${planet.name}.`);
+                break;
+            }
+            // Recon (lib/combat/siege/recon.ts): { kind: 'recon', sectorIndex }.
+            if (payload.kind === 'recon') {
+                const surf = generateSurface(planet.id, planet.planetType, planet.tags);
+                const at = Number(payload.sectorIndex);
+                const why = reconBlocked(surf, war, side, at, round);
+                if (why) { recordOrderFailure(world, factionId, actionId, why); break; }
+                scout(war, side, at, round, `${planet.id}:${siege.startedAt ?? ''}:${siege.tickCount}`);
+                break;
+            }
             if (payload.cancel) {
                 if (!cancelOrder(war, side, String(payload.cancel), round)) recordOrderFailure(world, factionId, actionId, 'That order can no longer be taken back.');
                 break;
@@ -6334,9 +6391,11 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
             if (combat.attacker.factionId === factionId) {
                 combat.attacker.selectedStance = payload.stance;
                 combat.attacker.selectedPrediction = payload.prediction;
+                combat.attacker.manualStance = true;
             } else if (combat.defender.factionId === factionId) {
                 combat.defender.selectedStance = payload.stance;
                 combat.defender.selectedPrediction = payload.prediction;
+                combat.defender.manualStance = true;
             }
             break;
         }
@@ -6356,8 +6415,8 @@ export function executeOrder(world: any, actionId: string, payload: any, faction
                 recordOrderFailure(world, factionId, actionId, `Unknown battle directive '${directive}'.`);
                 return;
             }
-            if (combat.attacker.factionId === factionId) combat.attacker.selectedDirective = directive;
-            else if (combat.defender.factionId === factionId) combat.defender.selectedDirective = directive;
+            if (combat.attacker.factionId === factionId) { combat.attacker.selectedDirective = directive; combat.attacker.manualDirective = true; }
+            else if (combat.defender.factionId === factionId) { combat.defender.selectedDirective = directive; combat.defender.manualDirective = true; }
             else console.error(`[Security] ${factionId} tried to set a directive in a battle they are not in.`);
             break;
         }
@@ -7264,7 +7323,7 @@ function capturePlanet(world: GameWorldState, planet: any, attackerId: string, l
     // evaporated. The next invasion of a conquered world was then fought by
     // the previous owner's remnant on the new owner's behalf.
     {
-        const formations = (siege?.districts?.formations ?? []) as Formation[];
+        const formations = allPieces(siege?.districts);
         const positional = formations.length > 0;
         const survivors = positional ? tallySide(formations, 'attacker').comp : (siege?.attackerState.unitComposition ?? {});
         const beaten = positional ? tallySide(formations, 'defender').comp : (siege?.defenderState.unitComposition ?? {});
@@ -7338,7 +7397,7 @@ function endSiegeDefenderHolds(
 ): void {
     siege.winner = siege.defenderEmpireId;
     siege.endReason = reason;
-    const formations = (siege.districts?.formations ?? []) as Formation[];
+    const formations = allPieces(siege.districts);
     const survivors = formations.length
         ? tallySide(formations, 'attacker').comp
         : (siege.attackerState.unitComposition ?? {});
@@ -7687,7 +7746,7 @@ export function startCampBreakout(world: GameWorldState, planet: any): void {
  */
 function campBreaksFree(world: GameWorldState, planet: any): void {
     const siege: GroundSiegeState | null = planet.siege ?? null;
-    const formations = (siege?.districts?.formations ?? []) as Formation[];
+    const formations = allPieces(siege?.districts);
     const fighters = formations.length ? Math.round(tallySide(formations, 'attacker').total) : 0;
     const former = planet.ownerId;
     const freed = (planet.camp?.inmates ?? 0) + fighters;
@@ -7713,7 +7772,7 @@ function campBreaksFree(world: GameWorldState, planet: any): void {
 function nativesDefeated(world: GameWorldState, planet: any, attackerId: string): void {
     const n = planet.natives;
     const siege: GroundSiegeState | null = planet.siege ?? null;
-    const formations = (siege?.districts?.formations ?? []) as Formation[];
+    const formations = allPieces(siege?.districts);
     const survivors = formations.length ? tallySide(formations, 'attacker').comp : (siege?.attackerState.unitComposition ?? {});
     if (siege) { siege.winner = attackerId; siege.endReason = 'OCCUPATION'; }
     standAsArmy(world, planet, attackerId, survivors, `Victors of ${planet.name}`);
@@ -7734,7 +7793,7 @@ function nativesDefeated(world: GameWorldState, planet: any, attackerId: string)
  * contest both sides keep paying for goes on (see contestSupply).
  */
 function resolveContestCycle(world: GameWorldState, planet: any, siege: GroundSiegeState): boolean {
-    const formations = (siege.districts?.formations ?? []) as Formation[];
+    const formations = allPieces(siege.districts);
     const men = (side: 'attacker' | 'defender') => formations.filter(f => f.side === side).reduce((n, f) => n + Math.max(0, f.strength), 0);
     if (men('defender') <= 0) {
         if (isNativesId(siege.defenderEmpireId)) nativesDefeated(world, planet, siege.attackerEmpireId);
@@ -7787,7 +7846,7 @@ function contestSupply(world: GameWorldState, planet: any, siege: GroundSiegeSta
 /** The attacker took the field. The world stays empty; the survivors stand on it. */
 function contestWon(world: GameWorldState, planet: any, attackerId: string): void {
     const siege: GroundSiegeState | null = planet.siege ?? null;
-    const formations = (siege?.districts?.formations ?? []) as Formation[];
+    const formations = allPieces(siege?.districts);
     const survivors = formations.length ? tallySide(formations, 'attacker').comp : (siege?.attackerState.unitComposition ?? {});
     const beaten = formations.length ? tallySide(formations, 'defender').comp : (siege?.defenderState.unitComposition ?? {});
     const loser = siege?.defenderEmpireId;
@@ -7910,7 +7969,8 @@ function seedArrivals(
     if (!war?.formations) return 0;
     const pool: any = side === 'attacker' ? siege.attackerState : siege.defenderState;
     const onBoard: Record<string, number> = {};
-    for (const f of war.formations) {
+    // Men held in reserve are accounted for: they are not arrivals.
+    for (const f of allPieces(war)) {
         if (f.side !== side || f.strength <= 0) continue;
         onBoard[f.unitType] = (onBoard[f.unitType] ?? 0) + f.strength;
     }
@@ -7951,6 +8011,13 @@ function seedArrivals(
  * invader and a world's owner. Field battles on empty ground, native wars and
  * camp revolts end their own way and carry none.
  */
+/** Will a defender's research adds as a battle opens (lib/tech/perks.ts). */
+const WILL_RESOLVE_TECH = 6;
+const WILL_DISCIPLINE_TECH = 4;
+/** Will a fought round costs a side whose enemy wages attrition, and how much harder losses bite under morale-collapse doctrine. */
+const WILL_ATTRITION_TECH = 1;
+const WILL_MORALE_TECH = 0.25;
+
 function ensureWill(world: GameWorldState, planet: any, siege: any): SiegeWill | null {
     if (siege.contested || siege.nativeWar || siege.campRevolt) return null;
     const war = siege.districts;
@@ -7966,11 +8033,48 @@ function ensureWill(world: GameWorldState, planet: any, siege: any): SiegeWill |
         strongpoints: points.filter(p => p.active && p.holder === 'defender').map(p => p.kind),
         capitalRank: capitalRank(world, planet),
         commander,
+        development: tierOf(planet),
+        resolve: (hasPerk(world, defenderId, 'WAR_RESOLVE') ? WILL_RESOLVE_TECH : 0) + (hasPerk(world, defenderId, 'WAR_DISCIPLINE') ? WILL_DISCIPLINE_TECH : 0),
     });
     return siege.will;
 }
 
+/**
+ * A battle that has ended, however it ended, is told back
+ * (lib/combat/siege/battle-story.ts): the round-by-round log left on the planet
+ * becomes planet.lastBattle, and both sides are told it is there to read.
+ * Sieges end in a dozen places; this catches all of them by what they leave.
+ */
+function closeBattleStories(world: GameWorldState): void {
+    for (const planet of world.construction.planets.values() as Iterable<any>) {
+        const log: BattleLog | undefined = planet.battleLog;
+        if (!log || planet.siege) continue;
+        delete planet.battleLog;
+        if (!log.rounds.length) continue;
+        const winner = planet.ownerId === log.attackerId ? 'attacker' : 'defender';
+        const story = buildStory(log, {
+            planetId: planet.id, planetName: planet.name, winner, endedAt: world.nowSeconds,
+            names: { attacker: empireName(world, log.attackerId), defender: empireName(world, log.defenderId) },
+        });
+        planet.lastBattle = story;
+        for (const [factionId, won] of [[log.attackerId, winner === 'attacker'], [log.defenderId, winner === 'defender']] as Array<[string, boolean]>) {
+            if (!factionId || isPseudoEmpireId(factionId)) continue;
+            fireNotification({
+                id: `battle-story-${story.id}-${factionId}`,
+                factionId,
+                category: 'combat',
+                priority: 'normal',
+                title: `${planet.name}: how the battle went`,
+                body: `${won ? 'Won' : 'Lost'} in ${story.rounds} round${story.rounds === 1 ? '' : 's'}. ${story.verdict} Open the world's surface to read the whole battle.`,
+                createdAt: new Date().toISOString(),
+                read: false,
+            } as any);
+        }
+    }
+}
+
 export function processSieges(world: GameWorldState) {
+    closeBattleStories(world);
     for (const planet of world.construction.planets.values()) {
         const siege = planet.siege;
         if (!siege) continue;
@@ -7979,6 +8083,13 @@ export function processSieges(world: GameWorldState) {
 
         const nameOfEmpire = (id: string) => empireName(world, id);
         ensureWill(world, planet, siege);
+        // What each side's research is worth on this board (lib/tech/perks.ts).
+        if (siege.districts?.formations?.length) {
+            setEdges(siege.districts, {
+                attacker: groundEdge(world, siege.attackerEmpireId, siege.defenderEmpireId),
+                defender: groundEdge(world, siege.defenderEmpireId, siege.attackerEmpireId),
+            });
+        }
 
         // What is in orbit decides what falls on the board this tick — and
         // whether the beachhead eats. A change of hands overhead is news to
@@ -8106,11 +8217,15 @@ export function processSieges(world: GameWorldState) {
                 // SAPPER_CYCLES is demolished. One cycle is not enough — a
                 // fast counter-attack saves it.
                 const held = war.strongpointHeldCycles ?? (war.strongpointHeldCycles = {});
+                // Breaching gear shortens the work; hardened works lengthen it (lib/tech/perks.ts).
+                const sapperCycles = Math.max(1, SAPPER_CYCLES
+                    - (hasPerk(world, updatedSiege.attackerEmpireId, 'WAR_SAPPERS') ? 1 : 0)
+                    + (hasPerk(world, updatedSiege.defenderEmpireId, 'WAR_HARD_WORKS') ? 1 : 0));
                 for (const sp of pointsBefore) {
                     if (!sp.active || !SAPPER_KINDS.includes(sp.kind)) continue;
                     if (controllerOf(war, sp.sectorIndex) === 'attacker') {
                         held[sp.sectorIndex] = (held[sp.sectorIndex] ?? 0) + 1;
-                        if (held[sp.sectorIndex] >= SAPPER_CYCLES && ruinStrongpoint(sp, 'Sappers finish their work')) {
+                        if (held[sp.sectorIndex] >= sapperCycles && ruinStrongpoint(sp, 'Sappers finish their work')) {
                             delete held[sp.sectorIndex];
                             if (sp.kind === 'shield') reportSiegeEvent(world, planet, updatedSiege, 'shield_down', { strongpoint: sp }, nameOfEmpire);
                         }
@@ -8135,10 +8250,14 @@ export function processSieges(world: GameWorldState) {
                 // population keeps sending men. Added to the POOL, so the
                 // arrivals pass below turns them into pieces.
                 {
-                    const feeding = points.filter(p => p.active && p.holder === 'defender' && LEVY_KINDS.includes(p.kind)).length;
+                    // A built-up world sends more, and a real city sends them with no barracks at all
+                    // (lib/development/ladder.ts). Only for a people defending their own world.
+                    const city = !updatedSiege.contested && planet.ownerId === updatedSiege.defenderEmpireId ? devEffects(planet) : null;
+                    const crowd = city?.levyMult ?? 1;
+                    const feeding = points.filter(p => p.active && p.holder === 'defender' && LEVY_KINDS.includes(p.kind)).length + (city?.levyFree ? 1 : 0);
                     const def: any = updatedSiege.defenderState;
                     const soFar = def.leviedTotal ?? 0;
-                    const levy = Math.min(LEVY_MAX_PER_CYCLE, feeding * LEVY_PER_CYCLE, Math.max(0, LEVY_MAX_TOTAL - soFar));
+                    const levy = Math.round(Math.min(LEVY_MAX_PER_CYCLE * crowd, feeding * LEVY_PER_CYCLE * crowd, Math.max(0, LEVY_MAX_TOTAL * crowd - soFar)));
                     if (levy > 0) {
                         def.unitComposition.MILITIA = (def.unitComposition.MILITIA ?? 0) + levy;
                         def.garrisonTroops = (def.garrisonTroops ?? 0) + levy;
@@ -8201,6 +8320,8 @@ export function processSieges(world: GameWorldState) {
                 const chaosEvents: ChaosEvent[] = [];
                 const reports: DistrictReport[] = [];
                 const buffs: DistrictBuff[] = [];
+                const reserveIn = { attacker: false, defender: false };
+                const reserveLandings: ReserveLanding[] = [];
                 {
                     const answered = applyMoments(surface, war, war.formations, war.moments ?? [], cycleNo);
                     const landed = applyCallIns(war, war.formations, cycleNo);
@@ -8209,6 +8330,24 @@ export function processSieges(world: GameWorldState) {
                     // Its own dice: the general's bluffing must not change how the rest of the round rolls.
                     let duelSeed = ((cycleNo + 104729) * 2246822519 + updatedSiege.tickCount) >>> 0;
                     const duelRng = () => { duelSeed = (duelSeed * 1664525 + 1013904223) >>> 0; return duelSeed / 0xffffffff; };
+                    // The reserve: a side nobody is commanding has its general's,
+                    // then whatever was ordered in for this round comes onto the board.
+                    for (const side of ['attacker', 'defender'] as const) {
+                        const general = sideGeneral(world, war, side, side === 'attacker' ? updatedSiege.attackerEmpireId : updatedSiege.defenderEmpireId);
+                        if (!general || (general.human && !isAway(updatedSiege, side))) continue;
+                        const w = (updatedSiege as any).will?.[side] as { value: number; max: number } | undefined;
+                        autoReserve(surface, war, side, cycleNo, RESERVE_HABITS[general.temperament], w && w.max > 0 ? w.value / w.max : 1);
+                    }
+                    const reserves = landReserves(surface, war, cycleNo);
+                    reserveLandings.push(...reserves.landed);
+                    for (const r of reserves.landed) {
+                        if (!r.forced) reserveIn[r.side] = true;
+                        menBefore[r.side] += r.men;
+                        res.log.push(r.forced
+                            ? `The ${r.side === 'attacker' ? 'invader' : 'defender'} has nobody left on the line: the reserve, ${r.men} men, goes in at district ${r.at}.`
+                            : `The ${r.side === 'attacker' ? "invader's" : "defender's"} reserve is committed: ${r.men} fresh men at district ${r.sector}.`);
+                    }
+                    buffs.push(...reserves.buffs);
                     for (const side of ['attacker', 'defender'] as const) {
                         if (gaveOrders(war, side, cycleNo)) continue;
                         const temperament = sideGeneral(world, war, side, side === 'attacker' ? updatedSiege.attackerEmpireId : updatedSiege.defenderEmpireId)?.temperament ?? 'balanced';
@@ -8252,6 +8391,14 @@ export function processSieges(world: GameWorldState) {
                         planBonus[plan.side as 'attacker' | 'defender'], planningBonus(plan));
                 }
 
+                // Street fighting: built-up districts favour whoever holds them, more so the bigger the city.
+                const cityFight = updatedSiege.contested ? 1 : devEffects(planet).cityFight;
+                const builtUp = cityFight > 1 ? new Set(computeSectorOccupancy(planet as any, surface).keys()) : null;
+                // Troops trained for siege work give up only half of it (lib/tech/perks.ts).
+                const streetFight: Record<'attacker' | 'defender', number> = {
+                    attacker: hasPerk(world, updatedSiege.defenderEmpireId, 'WAR_STREETS') ? 1 + (cityFight - 1) / 2 : cityFight,
+                    defender: hasPerk(world, updatedSiege.attackerEmpireId, 'WAR_STREETS') ? 1 + (cityFight - 1) / 2 : cityFight,
+                };
                 for (const idx of contestedDistricts(war.formations)) {
                     // Civilization traits, resolved here because resolveDistrictBattle
                     // is faction-blind — Formation carries a side, not a faction id.
@@ -8284,6 +8431,7 @@ export function processSieges(world: GameWorldState) {
                         const here = war.formations.filter(f => f.strength > 0 && f.sectorIndex === idx && f.side === side);
                         const w = weatherMultiplier(weatherKind, here, here[0]?.stance ?? stances[side]);
                         if (w !== 1) modifiers[side].push({ side, label: WEATHER_LABEL[weatherKind], mult: w });
+                        if (builtUp?.has(idx) && controllerOf(war, idx) === side) modifiers[side].push({ side, label: 'City fighting', mult: streetFight[side] });
                         for (const b of buffs) if (b.sector === idx && b.side === side && b.cycle === cycleNo) modifiers[side].push({ side, label: b.reason, mult: b.mult });
                     }
                     const outcome = resolveDistrictBattle(surface, war, war.formations, idx, stances, morale, rng, planBonus, districtTraits, reads, modifiers);
@@ -8357,9 +8505,11 @@ export function processSieges(world: GameWorldState) {
                 const cutOff = orbitHolder !== 'attacker' && !halfSupply && !groundRising;
                 const att: any = updatedSiege.attackerState;
                 const def: any = updatedSiege.defenderState;
+                // A beachhead with a proper supply chain behind it lasts a round longer (lib/tech/perks.ts).
+                const graceCycles = BLOCKADE_GRACE_CYCLES + (hasPerk(world, updatedSiege.attackerEmpireId, 'WAR_SUPPLY') ? 1 : 0);
                 att.cutOffCycles = cutOff ? (att.cutOffCycles ?? 0) + 1 : 0;
                 def.blockadedCycles = orbitHolder === 'attacker' ? (def.blockadedCycles ?? 0) + 1 : 0;
-                if (cutOff && att.cutOffCycles === BLOCKADE_GRACE_CYCLES + 1) {
+                if (cutOff && att.cutOffCycles === graceCycles + 1) {
                     res.log.push('The beachhead is cut off from orbit — the invaders fight on what they carry.');
                 }
                 const phasedOut = (def.blockadedCycles ?? 0) >= BLOCKADE_PHASEOUT_CYCLES;
@@ -8373,7 +8523,7 @@ export function processSieges(world: GameWorldState) {
                 // Blockade runners (lib/combat/siege/blockade-runners.ts): a
                 // starving side with a lone ship nearby may get a little through.
                 const runnerTrickle = contest ? contest.trickle : {
-                    attacker: att.cutOffCycles > BLOCKADE_GRACE_CYCLES && blockadeRunGetsThrough(world, updatedSiege.attackerEmpireId, planet, updatedSiege.cycleCount),
+                    attacker: att.cutOffCycles > graceCycles && blockadeRunGetsThrough(world, updatedSiege.attackerEmpireId, planet, updatedSiege.cycleCount),
                     defender: phasedOut && blockadeRunGetsThrough(world, updatedSiege.defenderEmpireId, planet, updatedSiege.cycleCount),
                 };
                 if (!contest && runnerTrickle.attacker) res.log.push('A runner slipped supplies down to the cut-off beachhead.');
@@ -8385,7 +8535,7 @@ export function processSieges(world: GameWorldState) {
                     trickle: runnerTrickle,
                     half: { attacker: halfSupply, defender: halfSupply },
                 } : {
-                    attackerBaseSupplied: att.cutOffCycles <= BLOCKADE_GRACE_CYCLES,
+                    attackerBaseSupplied: att.cutOffCycles <= graceCycles,
                     defenderSources: phasedOut
                         ? [...surface.sectors.filter(s => s.ring <= 1).map(s => s.index), ...strongpointSectors(points, 'defender')]
                         : undefined,
@@ -8433,8 +8583,9 @@ export function processSieges(world: GameWorldState) {
                 // Army pools follow the pieces, so the HUD and the old engine
                 // keep seeing a consistent picture. Supply and cohesion on the
                 // HUD are the formations' own averages, 0-100.
-                const a = tallySide(war.formations, 'attacker');
-                const d = tallySide(war.formations, 'defender');
+                // Men held in reserve are still the army's: they count.
+                const a = tallySide(allPieces(war), 'attacker');
+                const d = tallySide(allPieces(war), 'defender');
                 updatedSiege.attackerState.unitComposition = a.comp as any;
                 updatedSiege.attackerState.totalLandedTroops = a.total;
                 updatedSiege.attackerState.supply = a.supply;
@@ -8537,10 +8688,22 @@ export function processSieges(world: GameWorldState) {
                     will.defender = nextWill(will.defender, willCycles.defender);
                 }
 
+                const storyReveals: CommandReveal[] = [];
                 // Every order of the round is shown, and reading the enemy
                 // (or being fooled by them) moves each side's will.
                 {
                     const duel = resolveCommand(war, cycleNo);
+                    pruneRecon(war, cycleNo);
+                    storyReveals.push(...duel.report.reveals);
+                    for (const side of ['attacker', 'defender'] as const) {
+                        if (reserveIn[side]) duel.will[side].push({ label: 'The reserve went in', delta: WILL_RESERVE_IN });
+                        // What the enemy's doctrine does to this side's resolve (lib/tech/perks.ts).
+                        const foeId = side === 'attacker' ? updatedSiege.defenderEmpireId : updatedSiege.attackerEmpireId;
+                        if (fought.size > 0 && hasPerk(world, foeId, 'WAR_ATTRITION')) duel.will[side].push({ label: 'Enemy attrition doctrine', delta: -WILL_ATTRITION_TECH });
+                        const lossShare = menBefore[side] > 0 ? Math.min(1, menLost(side) / menBefore[side]) : 0;
+                        const extra = lossShare * WILL_PER_LOSS_SHARE * WILL_MORALE_TECH;
+                        if (extra >= 0.05 && hasPerk(world, foeId, 'WAR_MORALE')) duel.will[side].push({ label: 'Enemy morale warfare', delta: -extra });
+                    }
                     if (will) {
                         for (const side of ['attacker', 'defender'] as const) {
                             const swing = duel.will[side].reduce((s, r) => s + r.delta, 0);
@@ -8553,6 +8716,32 @@ export function processSieges(world: GameWorldState) {
                             }
                         }
                     }
+                }
+
+                // The round goes into the battle's log, to be told back when it is over.
+                if (will) {
+                    const p: any = planet;
+                    const storyKey: number = ((updatedSiege as any).storyKey ??= world.nowSeconds);
+                    if (!p.battleLog || p.battleLog.startedAt !== storyKey) {
+                        p.battleLog = { startedAt: storyKey, attackerId: updatedSiege.attackerEmpireId, defenderId: updatedSiege.defenderEmpireId, rounds: [] } as BattleLog;
+                    }
+                    const heldBy = (side: 'attacker' | 'defender') => surface.sectors.filter(s => isPassable(s) && controllerOf(war, s.index) === side).length;
+                    const pct = (w: { value: number; max: number }) => (w.max > 0 ? Math.round(100 * w.value / w.max) : 0);
+                    logRound(p.battleLog, {
+                        c: cycleNo,
+                        men: [Math.round(a.total), Math.round(d.total)],
+                        lost: [Math.round(menLost('attacker')), Math.round(menLost('defender'))],
+                        held: [heldBy('attacker'), heldBy('defender')],
+                        will: [pct(will.attacker), pct(will.defender)],
+                        took: [...res.captured],
+                        back: [...res.liberated],
+                        reveals: storyReveals.filter(r => r.outcome !== 'idle' && r.outcome !== 'ignored'),
+                        reserve: reserveLandings,
+                        points: war.strongpoints
+                            .filter(now => { const before = pointsBefore.find(q => q.sectorIndex === now.sectorIndex && q.kind === now.kind); return before && before.holder !== now.holder && (now.holder === 'attacker' || now.holder === 'defender'); })
+                            .map(now => ({ kind: now.kind, sector: now.sectorIndex, holder: now.holder as 'attacker' | 'defender' })),
+                        fed: [(att.cutOffCycles ?? 0) <= graceCycles, !phasedOut],
+                    });
                 }
 
                 // The cycle as it will be replayed on the board, and the

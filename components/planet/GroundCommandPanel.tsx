@@ -12,9 +12,12 @@ import type { PlanetSurface } from '@/lib/planet-surface/types';
 import type { DistrictWarState } from '@/lib/combat/siege/siege-types';
 import { CALL_INS, callInBlocked, type CallInKind } from '@/lib/combat/siege/call-ins';
 import { WEATHER_LABEL } from '@/lib/combat/siege/chaos';
-import { CloudRain, Crosshair, Play, FileText, AlertTriangle, Wind, Swords, Shield, Eye, X } from 'lucide-react';
+import { CloudRain, Crosshair, Play, FileText, AlertTriangle, Wind, Swords, Shield, Eye, X, Telescope, Users } from 'lucide-react';
+import { RESERVE_SHOCK_MULT, commitOf, formedUp, holdBlocked, reserveOf } from '@/lib/combat/siege/reserves';
+import { findingText, findingsOf, scoutIsFree } from '@/lib/combat/siege/recon';
+import { edgeOf } from '@/lib/combat/siege/edges';
 import {
-    COMMAND_BLURB, COMMAND_LABEL, COMMAND_POINTS, ordersOf, pointsLeft,
+    COMMAND_BLURB, COMMAND_LABEL, ordersOf, pointsLeft, pointsOf,
     type CommandKind, type CommandReveal,
 } from '@/lib/combat/siege/command-orders';
 import { reportKey, reportTimeline, startPlayback, usePlayback } from './playbackClock';
@@ -25,8 +28,21 @@ type Order = (actionId: string, payload: Record<string, any>, label: string) => 
 /** What the player is aiming on the board: a call-in, or an air drop from a fleet overhead. */
 export type GroundAim =
     | { type: 'command'; kind: CommandKind }
+    /** A look at one district (recon.ts). */
+    | { type: 'recon' }
+    /** Where the reserve goes in (reserves.ts). */
+    | { type: 'reserve' }
     | { type: 'call_in'; kind: CallInKind }
     | { type: 'air_drop'; fleetId: string; men: number };
+
+/** What the armed order is called, for the banner over the board and the lit districts. */
+export function aimLabel(aim: GroundAim): string {
+    if (aim.type === 'air_drop') return `Air drop · ${aim.men} men`;
+    if (aim.type === 'command') return COMMAND_LABEL[aim.kind];
+    if (aim.type === 'recon') return 'Scout';
+    if (aim.type === 'reserve') return 'Commit the reserve';
+    return CALL_INS[aim.kind].label;
+}
 
 const SIDE_TEXT: Record<Side, string> = { attacker: 'text-red-300', defender: 'text-sky-300' };
 
@@ -165,15 +181,17 @@ export function CommandRow({ planet, war, side, aim, setAim, order }: {
 }) {
     const round = (planet.siege?.cycleCount ?? 0) + 1;
     const left = pointsLeft(war, side, round);
+    const points = pointsOf(war, side);
+    const freeLook = scoutIsFree(war, side, round);
     const mine = ordersOf(war, side);
     const massing = (war.massing ?? []).filter(m => m.side !== side).map(m => m.sector);
     return (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 border-b border-slate-800/80">
             <span className="flex items-center gap-1.5 text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase"
-                title={`${COMMAND_POINTS} command points a round. A main effort, a feint, a brace and each piece of support cost one; moving pieces yourself costs one for the round. What you don't spend, your general decides.`}>
+                title={`${points} command points a round. A main effort, a feint, a brace and each piece of support cost one; moving pieces yourself costs one for the round. What you don't spend, your general decides.`}>
                 Orders
-                <span className="flex gap-0.5" aria-label={`${left} of ${COMMAND_POINTS} command points left`}>
-                    {Array.from({ length: COMMAND_POINTS }, (_, i) => (
+                <span className="flex gap-0.5" aria-label={`${left} of ${points} command points left`}>
+                    {Array.from({ length: points }, (_, i) => (
                         <span key={i} className={`h-2 w-2 rounded-full border ${i < left ? 'bg-amber-400 border-amber-300' : 'border-slate-600'}`} />
                     ))}
                 </span>
@@ -193,6 +211,19 @@ export function CommandRow({ planet, war, side, aim, setAim, order }: {
                     </button>
                 );
             })}
+            {(() => {
+                const armed = aim?.type === 'recon';
+                return (
+                    <button
+                        disabled={left <= 0 && !freeLook}
+                        aria-pressed={armed}
+                        onClick={() => setAim(armed ? null : { type: 'recon' })}
+                        title={`Send scouts to one district, anywhere: a proper count of the enemy there, whether the line is braced, whether their reserve is coming in, and whether a massing looks real or a show (right about ${Math.round(edgeOf(war, side).recon * 100)}% of the time). ${freeLook ? 'The first look of the round is free.' : 'Costs 1 command point.'} Click it, then click a district.${left <= 0 && !freeLook ? ' No command points left this round.' : ''}`}
+                        className={`flex items-center gap-1 px-2 py-1 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${left <= 0 && !freeLook ? 'border-slate-800 text-slate-600 cursor-not-allowed' : armed ? 'border-amber-400 bg-amber-400 text-slate-950' : 'border-teal-500/40 text-teal-200 hover:bg-teal-500/15'}`}>
+                        <Telescope size={10} /> SCOUT
+                    </button>
+                );
+            })()}
             {mine.map(o => {
                 const mineToCancel = o.placed === round && !o.auto;
                 const when = o.active === round ? 'this round' : 'next round';
@@ -213,9 +244,90 @@ export function CommandRow({ planet, war, side, aim, setAim, order }: {
             })}
             {massing.length > 0 && (
                 <span className="basis-full text-[9.5px] text-rose-300" role="status">
-                    Enemy massing at {massing.map(s => `D${s}`).join(' and ')}. One may be a feint. Brace where you think the real blow falls.
+                    Enemy massing at {massing.map(s => `D${s}`).join(' and ')}. One may be a feint. Brace where you think the real blow falls, or scout one first.
                 </span>
             )}
+            {findingsOf(war, side, round).map(f => (
+                <span key={`recon-${f.sector}`} className="basis-full text-[9.5px] text-teal-200" role="status">
+                    Scouts, {findingText(f)}
+                </span>
+            ))}
+        </div>
+    );
+}
+
+/**
+ * The reserve (lib/combat/siege/reserves.ts): pieces held off the board, and
+ * the one order that sends them all in at one district.
+ */
+export function ReserveRow({ planet, war, side, aim, setAim, order }: {
+    planet: any; war: DistrictWarState; side: Side;
+    aim: GroundAim | null; setAim: (a: GroundAim | null) => void; order: Order;
+}) {
+    const round = (planet.siege?.cycleCount ?? 0) + 1;
+    const held = reserveOf(war, side);
+    const men = Math.round(held.reduce((s, f) => s + f.strength, 0));
+    const ready = formedUp(war, side, round);
+    const commit = commitOf(war, side);
+    const left = pointsLeft(war, side, round);
+    const canHold = (war.formations ?? []).filter(f => f.side === side && f.strength > 0 && !holdBlocked(war, side, f.id));
+    const armed = aim?.type === 'reserve';
+    const enemy = war.enemyReserve ?? 'none';
+    const commitOff = !ready.length || left <= 0;
+    const unit = (t: string) => t.replace(/_/g, ' ').toLowerCase();
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2 border-b border-slate-800/80">
+            <span className="flex items-center gap-1.5 text-[8px] font-display tracking-[0.18em] text-slate-500 uppercase"
+                title={`Men held off the board: the enemy cannot see or hit them, and knows only roughly how many. Up to ${Math.round(edgeOf(war, side).reserveShare * 100)}% of your army. Committing sends everything that has formed up to ONE district at the start of next round, rested and fighting ${Math.round((RESERVE_SHOCK_MULT - 1) * 100)}% harder that round. A committed piece never goes back into reserve.`}>
+                <Users size={10} /> Reserve
+                <span className="font-mono text-[10px] tracking-normal text-slate-200 normal-case">{men > 0 ? `${men} men` : 'none'}</span>
+            </span>
+            {held.map(f => (
+                <span key={f.id} className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-700/70 bg-slate-900/60 text-[9px] font-mono text-slate-200"
+                    title={f.heldRound === round ? 'Pulled out this round: it forms up next round. You can still put it back.' : 'Formed up and ready to commit.'}>
+                    {unit(f.unitType)} {Math.round(f.strength)}
+                    {f.heldRound === round
+                        ? <button onClick={() => order('MIL_COMMAND_ORDER', { planetId: planet.id, unhold: f.id }, 'Back to the line')}
+                            className="text-slate-500 hover:text-rose-300" title="Put it back where it stood" aria-label="Put it back where it stood"><X size={10} /></button>
+                        : <span className="text-emerald-400">ready</span>}
+                </span>
+            ))}
+            {canHold.length > 0 && (
+                <select
+                    value=""
+                    onChange={e => { if (e.target.value) order('MIL_COMMAND_ORDER', { planetId: planet.id, hold: e.target.value }, 'Held in reserve'); }}
+                    aria-label="Pull a piece into reserve"
+                    title="Pull a piece out of the line into reserve. Free. Only from quiet ground you hold; it can go back this round, not after."
+                    className="rounded border border-slate-700/70 bg-slate-900 px-1.5 py-1 text-[9px] font-display tracking-[0.1em] text-slate-300 hover:border-amber-500/50">
+                    <option value="">HOLD BACK…</option>
+                    {canHold.map(f => (
+                        <option key={f.id} value={f.id}>{unit(f.unitType)} {Math.round(f.strength)} · D{f.sectorIndex}</option>
+                    ))}
+                </select>
+            )}
+            {commit ? (
+                <span className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-600/50 text-[9px] font-mono text-emerald-300"
+                    title="The reserve goes in at the start of next round. It cannot be recalled once the round resolves.">
+                    GOES IN AT D{commit.sector}
+                    {commit.round === round && !commit.auto && (
+                        <button onClick={() => order('MIL_COMMAND_ORDER', { planetId: planet.id, cancelCommit: true }, 'Reserve stood down')}
+                            className="text-slate-500 hover:text-rose-300" title="Take the order back and get the point back" aria-label="Cancel the reserve's orders"><X size={10} /></button>
+                    )}
+                </span>
+            ) : held.length > 0 && (
+                <button
+                    disabled={commitOff}
+                    aria-pressed={armed}
+                    onClick={() => setAim(armed ? null : { type: 'reserve' })}
+                    title={`Send the whole formed-up reserve in at one district: one you hold, or an enemy district next to one. Costs 1 command point. There is no taking it back after the round.${!ready.length ? ' It needs a round to form up.' : left <= 0 ? ' No command points left this round.' : ''}`}
+                    className={`px-2 py-1 rounded border text-[9px] font-display tracking-[0.1em] transition-colors ${commitOff ? 'border-slate-800 text-slate-600 cursor-not-allowed' : armed ? 'border-amber-400 bg-amber-400 text-slate-950' : 'border-emerald-500/50 text-emerald-200 hover:bg-emerald-500/15'}`}>
+                    COMMIT RESERVE
+                </button>
+            )}
+            <span className={`ml-auto text-[9.5px] ${enemy === 'none' ? 'text-slate-500' : 'text-rose-300'}`}
+                title="How large the enemy's reserve looks. You cannot see where it is or where it will land.">
+                Enemy reserve: {enemy}
+            </span>
         </div>
     );
 }
@@ -239,7 +351,8 @@ export function CommandReveals({ war, side }: { war: DistrictWarState; side: Sid
     const lines = reveals
         .map(r => ({ r, mine: r.side === side, text: REVEAL_TEXT(r, r.side === side) }))
         .filter(l => l.text);
-    if (!lines.length) return null;
+    const landed = war.reserveLanded ?? [];
+    if (!lines.length && !landed.length) return null;
     const good = (l: typeof lines[number]) => l.mine
         ? (l.r.outcome === 'landed' || l.r.outcome === 'bit')
         : (l.r.kind === 'main' ? l.r.outcome === 'read' : l.r.kind === 'brace' ? l.r.outcome === 'idle' : l.r.outcome === 'ignored');
@@ -247,6 +360,11 @@ export function CommandReveals({ war, side }: { war: DistrictWarState; side: Sid
         <div className="px-3 py-1 border-b border-slate-900/80 flex flex-wrap gap-x-3 gap-y-0.5 text-[9.5px]">
             {lines.map((l, i) => (
                 <span key={i} className={good(l) ? 'text-emerald-300' : l.r.kind === 'feint' && !l.mine && l.r.outcome === 'ignored' ? 'text-slate-400' : 'text-rose-300'}>{l.text}</span>
+            ))}
+            {landed.map((r, i) => (
+                <span key={`res-${i}`} className={r.side === side ? 'text-emerald-300' : 'text-rose-300'}>
+                    {r.side === side ? `Your reserve went in at D${r.sector}: ${r.men} men.` : `Their reserve came in at D${r.sector}: about ${Math.round(r.men / 50) * 50} men.`}
+                </span>
             ))}
         </div>
     );

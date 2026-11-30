@@ -17,6 +17,7 @@ import type { DistrictWarState } from './siege-types';
 import type { Formation, FormationSide } from './formations';
 import { buildAdjacency, controllerOf, isPassable } from './district-front';
 import type { OrbitHolder } from './orbit-state';
+import { reserveWord } from './reserves';
 
 /** Unit types that see two districts out instead of one. */
 const SCOUTS = new Set(['SPECIAL_OPS', 'AIRBORNE']);
@@ -121,6 +122,14 @@ export function fogView(
         // Orders are secret until played; what a side has left to spend is its own business.
         commandOrders: (war.commandOrders ?? []).filter(o => o.side === side),
         command: war.command?.[side] ? { [side]: war.command[side] } : undefined,
+        // Your reserve is yours; of theirs you know only that it is there, and roughly how big.
+        reserve: (war.reserve ?? []).filter(f => f.side === side),
+        reserveCommit: war.reserveCommit?.[side] ? { [side]: war.reserveCommit[side] } : undefined,
+        reserveAuto: undefined,
+        enemyReserve: reserveWord(war, side === 'attacker' ? 'defender' : 'attacker'),
+        recon: (war.recon ?? []).filter(f => f.side === side),
+        // What your research is worth here is yours to know, not theirs.
+        edges: war.edges?.[side] ? { [side]: war.edges[side] } : undefined,
         lastReport: report ? {
             ...report,
             // Every fight in the report was one you were in or watched.
@@ -133,7 +142,7 @@ export function fogView(
 }
 
 /** Fields of a ground war that are served per side, never in the shared snapshot. */
-export const GROUND_SECRET_FIELDS = ['formations', 'plans', 'moments', 'callIns', 'callInReady', 'lastReport', 'aiIntent', 'aiIdle', 'generals', 'commandOrders', 'command'] as const;
+export const GROUND_SECRET_FIELDS = ['formations', 'plans', 'moments', 'callIns', 'callInReady', 'lastReport', 'aiIntent', 'aiIdle', 'generals', 'commandOrders', 'command', 'reserve', 'reserveCommit', 'reserveAuto', 'recon', 'edges'] as const;
 
 /**
  * Removes every ground-war secret from a parsed snapshot tree (the shared

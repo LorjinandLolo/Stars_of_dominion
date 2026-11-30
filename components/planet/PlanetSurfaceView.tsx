@@ -23,11 +23,16 @@ import OrbitLayer from './OrbitLayer';
 import { buildRivers, portal } from './riverPaths';
 import type { CityTier } from './CityScenery';
 import WarHud from './WarHud';
-import { callInTargets, type GroundAim } from './GroundCommandPanel';
+import BattleStoryPanel from './BattleStoryPanel';
+import type { BattleStory } from '@/lib/combat/siege/battle-story';
+import { TOP_TIER, devEffects, tierOf } from '@/lib/development/ladder';
+import { aimLabel, callInTargets, type GroundAim } from './GroundCommandPanel';
+import { commitOf, commitTargets } from '@/lib/combat/siege/reserves';
+import { findingsOf } from '@/lib/combat/siege/recon';
 import { CALL_INS } from '@/lib/combat/siege/call-ins';
 import { COMMAND_LABEL, commandTargets, ordersOf } from '@/lib/combat/siege/command-orders';
 import { canDropOn } from '@/lib/combat/siege/air-drop';
-import { controllerOf } from '@/lib/combat/siege/district-front';
+import { controllerOf, isPassable } from '@/lib/combat/siege/district-front';
 import { veteranLevel, VET_LABEL, type Formation } from '@/lib/combat/siege/formations';
 import UnitPieces from './UnitPieces';
 import { dispatchOrder } from '@/lib/multiplayer/order-client';
@@ -87,6 +92,8 @@ export default function PlanetSurfaceView() {
     const [redeployMode, setRedeployMode] = React.useState(false);
     /** Support armed in the war bar and waiting for a district: its targets light up on the board. */
     const [aim, setAim] = React.useState<GroundAim | null>(null);
+    /** The last battle's story is open over the board. */
+    const [storyOpen, setStoryOpen] = React.useState(false);
     const [hoverPiece, setHoverPiece] = React.useState<{ f: Formation; x: number; y: number } | null>(null);
     /** Marquee drag-select: box corners in board coordinates. */
     const [marquee, setMarquee] = React.useState<{ from: [number, number]; to: [number, number]; add: boolean } | null>(null);
@@ -202,10 +209,29 @@ export default function PlanetSurfaceView() {
     const aimSide: 'attacker' | 'defender' | null = !planet?.siege ? null
         : planet.siege.attackerEmpireId === playerFactionId ? 'attacker'
         : planet.siege.defenderEmpireId === playerFactionId ? 'defender' : null;
+    // The battle told back: when a battle you were in ends while you are looking
+    // at the world, its story opens by itself. Afterwards it is one button away.
+    const lastBattle: BattleStory | undefined = (planet as any)?.lastBattle;
+    const watchedSiege = React.useRef(false);
+    const seenStory = React.useRef<string | undefined>(undefined);
+    React.useEffect(() => {
+        if (planet?.siege && aimSide) watchedSiege.current = true;
+        const id = lastBattle?.id;
+        if (id && id !== seenStory.current && !planet?.siege) {
+            if (seenStory.current !== undefined || watchedSiege.current) {
+                if (watchedSiege.current) setStoryOpen(true);
+                watchedSiege.current = false;
+            }
+        }
+        if (!planet?.siege) seenStory.current = id ?? '';
+    }, [planet?.siege, lastBattle?.id, aimSide]);
+
     const aimTargets = React.useMemo<number[]>(() => {
         if (!aim || !surface || !aimWar || !aimSide) return [];
         if (aim.type === 'command') return commandTargets(surface, aimWar, aimSide, aim.kind);
         if (aim.type === 'call_in') return callInTargets(planet, surface, aimWar, aimSide, aim.kind);
+        if (aim.type === 'recon') return surface.sectors.filter(s => isPassable(s)).map(s => s.index);
+        if (aim.type === 'reserve') return commitTargets(surface, aimWar, aimSide);
         // A drop goes behind the line: any land the invader does not hold yet.
         return surface.sectors.filter(s => canDropOn(surface, s.index) && controllerOf(aimWar, s.index) !== 'attacker').map(s => s.index);
     }, [aim, surface, aimWar, aimSide, planet]);
@@ -216,6 +242,18 @@ export default function PlanetSurfaceView() {
                 actionId: 'MIL_COMMAND_ORDER', factionId: playerFactionId || 'PLAYER_FACTION',
                 payload: { planetId: planet.id, kind: aim.kind, sectorIndex },
                 label: `${COMMAND_LABEL[aim.kind]} at district ${sectorIndex}`,
+            });
+        } else if (aim.type === 'recon') {
+            dispatchOrder({
+                actionId: 'MIL_COMMAND_ORDER', factionId: playerFactionId || 'PLAYER_FACTION',
+                payload: { planetId: planet.id, kind: 'recon', sectorIndex },
+                label: `Scouts sent to district ${sectorIndex}`,
+            });
+        } else if (aim.type === 'reserve') {
+            dispatchOrder({
+                actionId: 'MIL_COMMAND_ORDER', factionId: playerFactionId || 'PLAYER_FACTION',
+                payload: { planetId: planet.id, commit: sectorIndex },
+                label: `Reserve committed at district ${sectorIndex}`,
             });
         } else if (aim.type === 'call_in') {
             dispatchOrder({
@@ -337,7 +375,24 @@ export default function PlanetSurfaceView() {
     const cityBySector = React.useMemo(() => {
         const m = new Map<number, { tier: CityTier; seat: boolean; exits: [number, number][] }>();
         if (!surface || !geo) return m;
-        const urban = (i: number) => surface.sectors[i]?.terrain === 'urban';
+        // How much of the land is city is the world's rung on the development
+        // ladder (lib/development/ladder.ts): the districts that are built on
+        // first, then outward from the centre. Drawing only; the terrain the
+        // armies fight over is still the generator's.
+        const dev = devEffects(planet);
+        const grown = new Set<number>();
+        if (dev.footprint > 0) {
+            const built = new Set<number>((planet?.tiles ?? [])
+                .filter((t: any) => t?.buildingId && t.constructionState === 'active' && Number.isInteger(t.sectorIndex))
+                .map((t: any) => t.sectorIndex as number));
+            const land = surface.sectors.filter(s => isPassable(s) && s.terrain !== 'ocean');
+            const want = Math.round(dev.footprint * land.length);
+            [...land]
+                .sort((a, b) => (Number(built.has(b.index)) - Number(built.has(a.index))) || (a.ring - b.ring) || (a.index - b.index))
+                .slice(0, want)
+                .forEach(s => grown.add(s.index));
+        }
+        const urban = (i: number) => surface.sectors[i]?.terrain === 'urban' || grown.has(i);
         const hops = new Map<number, number>();
         if (urban(0)) {
             hops.set(0, 0);
@@ -347,14 +402,18 @@ export default function PlanetSurfaceView() {
             }
         }
         for (const sec of surface.sectors) {
-            if (sec.terrain !== 'urban') continue;
+            if (!urban(sec.index)) continue;
             const h = hops.get(sec.index);
-            const tier: CityTier = sec.town ? 'town' : h === 0 ? 'downtown' : h === 1 ? 'city' : h !== undefined ? 'suburb' : (sec.ring <= 1 ? 'city' : 'town');
+            // The towers spread outward as the world climbs: one district of them, then rings.
+            const tier: CityTier = sec.town && dev.downtown === 0 ? 'town'
+                : h !== undefined && h <= dev.downtown ? 'downtown'
+                : h !== undefined && h <= dev.downtown + 1 ? 'city'
+                : h !== undefined ? 'suburb' : (sec.ring <= 1 || dev.downtown > 0 ? 'city' : 'town');
             const exits = (geo.cellNeighbors[sec.index] ?? []).filter(urban).map(j => portal(geo, sec.index, j) as [number, number]);
             m.set(sec.index, { tier, seat: sec.index === 0 && sec.regionId === 'region-capital', exits });
         }
         return m;
-    }, [surface, geo]);
+    }, [surface, geo, planet?.development?.tier, planet?.tiles]);
 
     if (!surfacePlanetId || !planet || !surface || !geo) return null;
 
@@ -418,6 +477,11 @@ export default function PlanetSurfaceView() {
                         </span>
                     )}
                     <span className="text-slate-500" title="Developed sectors">{developedCount}/64 developed</span>
+                    {tierOf(planet) > 0 && (
+                        <span className="text-cyan-300" title={`${devEffects(planet).blurb} Rung ${tierOf(planet)} of ${TOP_TIER} on the development ladder.`}>
+                            {devEffects(planet).name}
+                        </span>
+                    )}
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -565,7 +629,7 @@ export default function PlanetSurfaceView() {
                                 <g key={sec.index}>
                                     <path
                                         d={geo.paths[sec.index]}
-                                        fill={terrainColor(sec.terrain, worldClimate)}
+                                        fill={terrainColor(cityBySector.has(sec.index) ? 'urban' : sec.terrain, worldClimate)}
                                         fillOpacity={dimmed ? 0.1 : isSelected ? 0.62 : isHovered ? 0.52 : 0.42}
                                         stroke={isSelected ? '#ffffff' : region?.color ?? '#0f172a'}
                                         strokeOpacity={isSelected ? 0.95 : dimmed ? 0.08 : 0.32}
@@ -575,7 +639,7 @@ export default function PlanetSurfaceView() {
                                         onMouseEnter={(e) => setHover({ index: sec.index, x: e.clientX, y: e.clientY })}
                                     />
                                     <DistrictScenery
-                                        terrain={sec.terrain}
+                                        terrain={cityBySector.has(sec.index) ? 'urban' : sec.terrain}
                                         climate={worldClimate}
                                         inhabited={(!!planet.ownerId && (planet.population ?? 0) > 0) || !!planet.natives}
                                         settlers={planet.natives && !planet.ownerId ? 'natives' : 'colony'}
@@ -818,8 +882,32 @@ export default function PlanetSurfaceView() {
                             const round = (planet.siege?.cycleCount ?? 0) + 1;
                             const enemyMassing = ((aimWar.massing ?? []) as Array<{ side: string; sector: number }>).filter(m => m.side !== aimSide);
                             const mine = ordersOf(aimWar, aimSide);
+                            const going = commitOf(aimWar, aimSide);
+                            const looks = findingsOf(aimWar, aimSide, round);
                             return (
                                 <g pointerEvents="none">
+                                    {/* Where your reserve goes in, and what your scouts brought back. */}
+                                    {going && geo.centroids[going.sector] && (() => {
+                                        const c = geo.centroids[going.sector];
+                                        return (
+                                            <g key="reserve-in">
+                                                <path d={geo.paths[going.sector]} fill="none" stroke="#34d399" strokeWidth={2.6} strokeDasharray="12 5" />
+                                                <circle cx={c[0] - 22} cy={c[1] - 22} r={9} fill="#020617" fillOpacity={0.9} stroke="#34d399" strokeWidth={1.6} />
+                                                <text x={c[0] - 22} y={c[1] - 18.5} textAnchor="middle" fontSize={10} fontWeight="bold" fill="#6ee7b7" fontFamily="monospace">R</text>
+                                            </g>
+                                        );
+                                    })()}
+                                    {looks.map(f => {
+                                        const c = geo.centroids[f.sector];
+                                        if (!c) return null;
+                                        const tag = `${f.men}${f.massing ? (f.massing === 'real' ? ' REAL' : ' SHOW') : ''}${f.braced ? ' B' : ''}${f.reserveInbound ? ' R' : ''}`;
+                                        return (
+                                            <g key={`look-${f.sector}`}>
+                                                <rect x={c[0] - tag.length * 3.4 - 5} y={c[1] + 16} width={tag.length * 6.8 + 10} height={15} rx={3} fill="#020617" fillOpacity={0.9} stroke="#2dd4bf" strokeWidth={1.2} />
+                                                <text x={c[0]} y={c[1] + 27} textAnchor="middle" fontSize={10} fontWeight="bold" fill="#5eead4" fontFamily="monospace">{tag}</text>
+                                            </g>
+                                        );
+                                    })}
                                     {enemyMassing.map(m => {
                                         const c = geo.centroids[m.sector];
                                         if (!c) return null;
@@ -865,7 +953,7 @@ export default function PlanetSurfaceView() {
                                 className="ps-aim cursor-crosshair"
                                 onClick={(e) => { e.stopPropagation(); fireAim(idx); }}
                             >
-                                <title>{aim.type === 'air_drop' ? `Drop on district ${idx}` : aim.type === 'command' ? `${COMMAND_LABEL[aim.kind]} at district ${idx}` : `${CALL_INS[aim.kind].label} on district ${idx}`}</title>
+                                <title>{`${aimLabel(aim)}: district ${idx}`}</title>
                             </path>
                         ))}
 
@@ -1005,13 +1093,25 @@ export default function PlanetSurfaceView() {
                 {planet.siege && aim && (
                     <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-3 py-1.5 rounded border border-amber-400/60 bg-slate-950/95 shadow-xl" role="status">
                         <span className="text-[10px] font-display tracking-[0.12em] text-amber-200 uppercase">
-                            {aim.type === 'air_drop' ? `Air drop · ${aim.men} men` : aim.type === 'command' ? COMMAND_LABEL[aim.kind] : CALL_INS[aim.kind].label}
+                            {aimLabel(aim)}
                         </span>
                         <span className="text-[10px] text-slate-300">
                             {aimTargets.length ? 'Click a lit district.' : 'Nothing it can reach right now.'}
                         </span>
                         <button onClick={() => setAim(null)} className="text-[9px] font-display tracking-[0.12em] text-slate-400 hover:text-slate-100">CANCEL (ESC)</button>
                     </div>
+                )}
+
+                {/* The last battle fought here, told back */}
+                {!planet.siege && lastBattle && !storyOpen && (
+                    <button onClick={() => setStoryOpen(true)}
+                        className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded border border-slate-600 bg-slate-950/95 text-[10px] font-display tracking-[0.14em] text-slate-200 hover:border-amber-400/70 hover:text-amber-200 shadow-xl"
+                        title={lastBattle.verdict}>
+                        THE LAST BATTLE HERE · {lastBattle.names[lastBattle.winner].toUpperCase()} WON
+                    </button>
+                )}
+                {lastBattle && storyOpen && (
+                    <BattleStoryPanel story={lastBattle} viewerFactionId={playerFactionId} onClose={() => setStoryOpen(false)} />
                 )}
 
                 {/* Ground-war command bar */}

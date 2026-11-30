@@ -132,6 +132,8 @@ function killWorld(world: GameWorldState, planet: any): void {
     delete planet.natives;
     delete planet.camp;
     delete planet.outpost;
+    // Whatever the world had become, it is not that any more (lib/development/ladder.ts).
+    delete planet.development;
     if (planet.orbital) planet.orbital.slots = [];
     releasePlanet(world, planet);
 }

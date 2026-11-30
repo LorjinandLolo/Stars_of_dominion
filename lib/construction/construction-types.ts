@@ -192,6 +192,8 @@ export interface Planet {
   habitability?: number;
   /** Former owner, when taken by force. Feeds the population composition. */
   conqueredFrom?: ConqueredFrom;
+  /** Where the world stands on the development ladder (lib/development/ladder.ts). */
+  development?: import('../development/ladder').WorldDevelopment;
 
   // Phase 16: Ground Combat Expansion
   garrison?: PlanetaryDefenseState;

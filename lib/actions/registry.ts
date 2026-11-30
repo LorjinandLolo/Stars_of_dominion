@@ -201,6 +201,13 @@ export const ACTION_DEFINITIONS: Record<PlayerActionId, ActionSchema> = {
     params: { planetId: "id" },
     cost: { credits: 10000 }
   },
+  // lib/development/ladder.ts: raise a world one rung. Its price depends on the rung, so the handler charges it.
+  DEV_RAISE_WORLD: {
+    id: "DEV_RAISE_WORLD",
+    category: "internal",
+    params: { planetId: "id" },
+    cost: {}
+  },
   // lib/combat/siege/command-orders.ts: main effort, feint, brace (or cancel one).
   MIL_COMMAND_ORDER: {
     id: "MIL_COMMAND_ORDER",

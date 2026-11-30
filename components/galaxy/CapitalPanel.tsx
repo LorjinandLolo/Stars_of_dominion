@@ -6,6 +6,7 @@
 // government to it. Also the estimate an invader reads before landing on
 // someone else's world (lib/combat/siege/will.ts).
 
+import { tierOf } from '@/lib/development/ladder';
 import React from 'react';
 import { Crown, Landmark } from 'lucide-react';
 import { useUIStore } from '@/lib/store/ui-store';
@@ -38,6 +39,7 @@ export function useExpectedFight(planet: any): { label: string; detail: string }
         strongpoints: ['capital'],
         capitalRank: capitalRank(world, planet),
         commander: 'empire_ai',
+        development: tierOf(planet),
     }));
 }
 

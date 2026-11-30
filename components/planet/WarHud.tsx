@@ -19,7 +19,7 @@ import { controllerOf } from '@/lib/combat/siege/district-front';
 import { SIEGE_CYCLE_TICKS, TICK_REAL_SECONDS, cycleRealSeconds } from '@/lib/combat/siege/siege-pacing';
 import type { Strongpoint } from '@/lib/combat/siege/strongpoints';
 import PrisonerPanel from './PrisonerPanel';
-import { CommandReveals, CommandRow, MomentCards, RoundDetails, SupportRow, TurnHeadline, type GroundAim } from './GroundCommandPanel';
+import { CommandReveals, CommandRow, ReserveRow, MomentCards, RoundDetails, SupportRow, TurnHeadline, type GroundAim } from './GroundCommandPanel';
 import { airDropForce, airDropMen } from '@/lib/combat/siege/air-drop';
 import { isReady } from '@/lib/combat/siege/ready';
 import { willWord, type SiegeWill } from '@/lib/combat/siege/will';
@@ -335,6 +335,9 @@ export default function WarHud({ planet, surface, selectedFormations = [], redep
             {/* The duel: three command points a round */}
             {(isAttacker || isDefender) && war && (
                 <CommandRow planet={planet} war={war} side={mySideKey} aim={aim} setAim={setAim} order={order} />
+            )}
+            {(isAttacker || isDefender) && war && (
+                <ReserveRow planet={planet} war={war} side={mySideKey} aim={aim} setAim={setAim} order={order} />
             )}
 
             {/* Decisions the battle has put to you */}

@@ -2,6 +2,7 @@ import { Planet, PlanetStats, BuildingDefinition, PlanetTile, Modifier } from '.
 import { BUILDINGS } from '../../data/buildings';
 import { computeInfrastructureEffects } from '../infrastructure/infrastructure-service';
 import { computeSpecializationEffects } from '../specialization/specialization-effects';
+import { devEffects } from '../development/ladder';
 
 /**
  * Aggregates all modifiers and recalculates planet-wide stats.
@@ -44,6 +45,19 @@ export function recalculatePlanetStats(planet: Planet, nowSeconds = 0): PlanetSt
       }
     }
   });
+
+  // 1½. The development ladder: a built-up world gets more out of every
+  // building, grows less of its own food, and is harder to keep quiet.
+  const dev = devEffects(planet);
+  if (dev.tier > 0) {
+    stats.metalsOutput *= dev.outputMult;
+    stats.chemicalsOutput *= dev.outputMult;
+    stats.energyOutput *= dev.outputMult;
+    stats.manpowerOutput *= dev.outputMult;
+    stats.researchOutput *= dev.outputMult;
+    stats.foodOutput *= dev.foodMult;
+    stats.stability += dev.stability;
+  }
 
   // 2. Apply Planet Type Base Modifiers
   applyPlanetTypeBaseModifiers(stats, planet.planetType);

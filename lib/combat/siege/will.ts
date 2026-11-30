@@ -47,7 +47,13 @@ export interface DefenceProfile {
     /** Seat of government, a sector capital, or neither (lib/government/capitals.ts). */
     capitalRank: 'seat' | 'sector' | null;
     commander: Commander;
+    /** The world's rung on the development ladder (lib/development/ladder.ts); absent counts as none. */
+    development?: number;
+    /** Will the defender's own research adds (lib/tech/perks.ts). */
+    resolve?: number;
 }
+
+import { rung } from '../../development/ladder';
 
 export const ATTACKER_WILL = 100;
 export const DEFENDER_BASE_WILL = 50;
@@ -81,6 +87,9 @@ export function defenderStayingPower(p: DefenceProfile): number {
     will += Math.min(CHOKEPOINT_WILL_CAP, chokepoints);
     if (p.capitalRank) will += CAPITAL_RANK_WILL[p.capitalRank];
     will += COMMANDER_WILL[p.commander];
+    // A city does not fall the way a garrison post does: there is always another block.
+    will += rung(p.development ?? 0).will;
+    will += p.resolve ?? 0;
     return Math.max(MIN_DEFENDER_WILL, Math.round(will));
 }
 
